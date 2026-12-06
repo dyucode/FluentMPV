@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version (e.g. 0.5.0)'
+        description: 'Release version (e.g. 1.0.0)'
         required: true
-        default: '0.5.0'
+        default: '1.0.0'
 
 permissions:
   contents: write
@@ -52,7 +52,25 @@ jobs:
         shell: pwsh
         run: .\scripts\build-installer.ps1 -Version "${{ steps.ver.outputs.version }}"
 
-      - name: Create GitHub Release with Installer Asset
+      - name: Optional SignPath Foundation Code Signing
+        if: ${{ secrets.SIGNPATH_API_TOKEN != '' && secrets.SIGNPATH_ORG_ID != '' }}
+        uses: signpath/github-action-submit-signing-request@v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORG_ID }}
+          project-slug: fluentmpv
+          signing-policy-slug: release-signing
+          input-artifact-path: dist/FluentMPV-Setup-${{ steps.ver.outputs.version }}-x64.exe
+          output-artifact-path: dist/FluentMPV-Setup-${{ steps.ver.outputs.version }}-x64.exe
+          wait-for-completion: true
+
+      - name: Generate SHA-256 Checksums & Winget Manifests
+        shell: pwsh
+        run: |
+          .\scripts\generate-winget-manifests.ps1 -Version "${{ steps.ver.outputs.version }}" -InstallerPath "dist\FluentMPV-Setup-${{ steps.ver.outputs.version }}-x64.exe"
+          Compress-Archive -Path "packaging\winget\manifests\d\dyucode\FluentMPV\${{ steps.ver.outputs.version }}\*" -DestinationPath "dist\FluentMPV-Winget-${{ steps.ver.outputs.version }}.zip" -Force
+
+      - name: Create GitHub Release with Installer, Checksums & Winget Manifests
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
@@ -60,3 +78,5 @@ jobs:
           generate_release_notes: true
           files: |
             dist/FluentMPV-Setup-${{ steps.ver.outputs.version }}-x64.exe
+            dist/SHA256SUMS.txt
+            dist/FluentMPV-Winget-${{ steps.ver.outputs.version }}.zip

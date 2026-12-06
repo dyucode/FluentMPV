@@ -17,6 +17,7 @@ public sealed class AppSettings
     public string SubtitleColor { get; set; } = "#FFFFFFFF";
     public int SubtitleMarginY { get; set; } = 36;
     public double SecondarySubtitleScale { get; set; } = 0.85;
+    public string SubtitlePluginCommandTemplate { get; set; } = string.Empty;
 
     public void Normalize()
     {

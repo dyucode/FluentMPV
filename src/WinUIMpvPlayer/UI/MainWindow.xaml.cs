@@ -35,11 +35,16 @@ public sealed partial class MainWindow : Window
 
     private readonly MpvPlayerEngine _engine = new();
     private readonly AppSettingsStore _settingsStore = new();
+    private readonly NetworkServerStore _serverStore = new();
+    private readonly NetworkLibraryService _networkLibrary = new();
     private readonly WatchHistoryStore _history = new();
     private readonly SeekbarThumbnailService _thumbnailService = new();
     private readonly PlaybackSeekController _seekController = new();
     private readonly OscVisibilityController _oscController = new();
     private readonly ObservableCollection<PlaylistEntry> _playlist = new();
+    private readonly Stack<(string? Key, string Label)> _remoteNavStack = new();
+    private NetworkServerProfile? _activeRemoteServer;
+    private string? _latestReleaseDownloadUrl;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _autoHideTimer;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _cursorWakeTimer;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _statsTimer;
@@ -850,6 +855,12 @@ public sealed partial class MainWindow : Window
 
     private void RootGrid_KeyDown(object sender, KeyRoutedEventArgs e)
     {
+        // Let text inputs inside Settings / NAS Library receive Space, F, I, P, S, etc. cleanly
+        if ((e.OriginalSource is TextBox || e.OriginalSource is PasswordBox) && e.Key != VirtualKey.Escape)
+        {
+            return;
+        }
+
         var ctrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
             .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
         var shift = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift)
@@ -881,6 +892,14 @@ public sealed partial class MainWindow : Window
         if (ctrl && e.Key == (VirtualKey)188)
         {
             ToggleSettingsOverlay();
+            e.Handled = true;
+            return;
+        }
+
+        // NAS / Media Library Browser shortcut: Ctrl + L
+        if (ctrl && e.Key == VirtualKey.L)
+        {
+            ToggleNetworkLibraryOverlay();
             e.Handled = true;
             return;
         }
@@ -957,7 +976,11 @@ public sealed partial class MainWindow : Window
                 break;
 
             case VirtualKey.Escape:
-                if (SettingsOverlay.Visibility == Visibility.Visible)
+                if (NetworkLibraryOverlay.Visibility == Visibility.Visible)
+                {
+                    CloseNetworkLibraryOverlay();
+                }
+                else if (SettingsOverlay.Visibility == Visibility.Visible)
                 {
                     CloseSettingsOverlay();
                 }
@@ -1960,6 +1983,7 @@ public sealed partial class MainWindow : Window
             SetAutoFolderToggle.IsOn = s.AutoFolderPlaylist;
             SetSingleInstanceToggle.IsOn = s.SingleInstanceMode;
             SetThumbnailsToggle.IsOn = s.SeekbarThumbnailsEnabled;
+            SetSubPluginCommandBox.Text = s.SubtitlePluginCommandTemplate ?? string.Empty;
 
             SubSizeSlider.Value = s.SubtitleFontSize;
             SubMarginSlider.Value = s.SubtitleMarginY;
@@ -2059,6 +2083,230 @@ public sealed partial class MainWindow : Window
         SyncUiFromSettings();
         _engine.ApplyPersistedSettings(_settingsStore.Current);
         ShowOsd("\uE777", "Settings Reset to Defaults");
+    }
+
+    private void SettingsSubPlugin_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_isUpdatingSettingsUi || SetSubPluginCommandBox == null) return;
+        _settingsStore.Current.SubtitlePluginCommandTemplate = SetSubPluginCommandBox.Text.Trim();
+        _settingsStore.Save();
+    }
+
+    // --- Phase 3: Zero-Telemetry On-Demand Update Checker ---
+    private async void CheckUpdatesButton_Click(object sender, RoutedEventArgs e)
+    {
+        CheckUpdatesBtn.IsEnabled = false;
+        OpenReleasePageBtn.Visibility = Visibility.Collapsed;
+        UpdateStatusText.Text = "Checking GitHub Releases...";
+        try
+        {
+            var result = await UpdateCheckerService.CheckLatestAsync();
+            UpdateStatusText.Text = result.Message;
+            if (result.Success && result.UpdateAvailable)
+            {
+                _latestReleaseDownloadUrl = result.ReleaseUrl;
+                OpenReleasePageBtn.Visibility = Visibility.Visible;
+            }
+        }
+        finally
+        {
+            CheckUpdatesBtn.IsEnabled = true;
+        }
+    }
+
+    private async void OpenReleasePageButton_Click(object sender, RoutedEventArgs e)
+    {
+        var url = string.IsNullOrWhiteSpace(_latestReleaseDownloadUrl)
+            ? "https://github.com/dyucode/FluentMPV/releases"
+            : _latestReleaseDownloadUrl;
+        await Launcher.LaunchUriAsync(new Uri(url));
+    }
+
+    // --- Phase 3: Optional Modular Subtitle Plugin Runner ---
+    private async void RunSubtitlePluginButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_engine.HasMedia || string.IsNullOrWhiteSpace(_currentMediaPath))
+        {
+            ShowOsd("\uED1E", "Open a local video first");
+            return;
+        }
+
+        var template = _settingsStore.Current.SubtitlePluginCommandTemplate;
+        if (string.IsNullOrWhiteSpace(template))
+        {
+            ToggleSettingsOverlay();
+            ShowOsd("\uE713", "Configure Subtitle Plugin CLI in Settings");
+            return;
+        }
+
+        RunSubtitlePluginBtn.IsEnabled = false;
+        ShowOsd("\uE945", "Running subtitle plugin...");
+        try
+        {
+            var res = await SubtitlePluginService.RunGeneratorAsync(template, _currentMediaPath);
+            if (res.Success && !string.IsNullOrEmpty(res.SubtitleFilePath))
+            {
+                _engine.AddExternalSubtitle(res.SubtitleFilePath);
+                ShowOsd("\uED1E", res.Message);
+            }
+            else
+            {
+                ShowOsd("\uE783", res.Message);
+            }
+        }
+        finally
+        {
+            RunSubtitlePluginBtn.IsEnabled = true;
+        }
+    }
+
+    // --- Phase 3: Direct NAS / Emby / Jellyfin / WebDAV Browser ---
+    private void OpenNetworkLibraryButton_Click(object sender, RoutedEventArgs e) => ToggleNetworkLibraryOverlay();
+    private void CloseNetworkLibraryButton_Click(object sender, RoutedEventArgs e) => CloseNetworkLibraryOverlay();
+
+    private void ToggleNetworkLibraryOverlay()
+    {
+        if (NetworkLibraryOverlay.Visibility == Visibility.Visible)
+        {
+            CloseNetworkLibraryOverlay();
+            return;
+        }
+
+        RefreshServerListUi();
+        NetworkLibraryOverlay.Visibility = Visibility.Visible;
+        _oscController.SetDrawerOpen(true, _engine.HasMedia, _engine.IsPaused);
+        ShowChrome(keepVisible: true);
+    }
+
+    private void CloseNetworkLibraryOverlay()
+    {
+        NetworkLibraryOverlay.Visibility = Visibility.Collapsed;
+        _oscController.SetDrawerOpen(SideDrawer.Visibility == Visibility.Visible || SettingsOverlay.Visibility == Visibility.Visible, _engine.HasMedia, _engine.IsPaused);
+        ResetAutoHideTimer();
+    }
+
+    private void RefreshServerListUi()
+    {
+        ServerListView.ItemsSource = _serverStore.GetAll();
+    }
+
+    private async void AddServerButton_Click(object sender, RoutedEventArgs e)
+    {
+        var endpoint = NewServerEndpointBox.Text?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(endpoint))
+        {
+            RemoteStatusText.Text = "Please enter a WebDAV URL, Emby/Jellyfin URL, or SMB path (e.g. \\\\NAS\\Movies).";
+            return;
+        }
+
+        var tag = (NewServerTypeCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "webdav";
+        var type = tag switch
+        {
+            "emby" => NetworkServerType.EmbyJellyfin,
+            "smb" => NetworkServerType.SmbShare,
+            _ => NetworkServerType.WebDav
+        };
+
+        var profile = new NetworkServerProfile
+        {
+            Name = string.IsNullOrWhiteSpace(NewServerNameBox.Text) ? endpoint : NewServerNameBox.Text.Trim(),
+            Type = type,
+            Endpoint = endpoint,
+            Username = NewServerUserBox.Text?.Trim() ?? string.Empty,
+            Secret = NewServerSecretBox.Password ?? string.Empty
+        };
+
+        _serverStore.AddOrUpdate(profile);
+        RefreshServerListUi();
+        NewServerNameBox.Text = string.Empty;
+        NewServerEndpointBox.Text = string.Empty;
+        NewServerUserBox.Text = string.Empty;
+        NewServerSecretBox.Password = string.Empty;
+
+        await ConnectAndBrowseServerAsync(profile, null, profile.Name, resetStack: true);
+    }
+
+    private void DeleteServerButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ServerListView.SelectedItem is NetworkServerProfile selected)
+        {
+            _serverStore.Remove(selected.Id);
+            RefreshServerListUi();
+            if (_activeRemoteServer?.Id == selected.Id)
+            {
+                _activeRemoteServer = null;
+                RemoteItemsListView.ItemsSource = null;
+                RemotePathText.Text = "Server removed.";
+            }
+        }
+    }
+
+    private async void ServerListView_ItemClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is NetworkServerProfile profile)
+        {
+            await ConnectAndBrowseServerAsync(profile, null, profile.Name, resetStack: true);
+        }
+    }
+
+    private async void RemoteItemsListView_ItemClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is not RemoteMediaItem item || _activeRemoteServer == null) return;
+
+        if (item.IsFolder)
+        {
+            await ConnectAndBrowseServerAsync(_activeRemoteServer, item.PathOrId, item.Name, resetStack: false);
+        }
+        else if (!string.IsNullOrWhiteSpace(item.PlayableUrl))
+        {
+            CloseNetworkLibraryOverlay();
+            OpenPaths(new[] { item.PlayableUrl });
+            ShowOsd("\uE8CE", $"Streaming: {item.Name}");
+        }
+    }
+
+    private async void RemoteBackButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeRemoteServer == null || _remoteNavStack.Count <= 1) return;
+        _remoteNavStack.Pop();
+        var prev = _remoteNavStack.Pop();
+        await ConnectAndBrowseServerAsync(_activeRemoteServer, prev.Key, prev.Label, resetStack: false);
+    }
+
+    private async Task ConnectAndBrowseServerAsync(NetworkServerProfile server, string? pathOrParentId, string label, bool resetStack)
+    {
+        _activeRemoteServer = server;
+        if (resetStack)
+        {
+            _remoteNavStack.Clear();
+        }
+        _remoteNavStack.Push((pathOrParentId, label));
+        RemoteBackBtn.IsEnabled = _remoteNavStack.Count > 1;
+        RemotePathText.Text = $"{server.Name} / {label}";
+        RemoteStatusText.Text = string.Empty;
+        RemoteLoadingRing.Visibility = Visibility.Visible;
+        RemoteLoadingRing.IsActive = true;
+
+        try
+        {
+            var items = await _networkLibrary.BrowseAsync(server, pathOrParentId);
+            RemoteItemsListView.ItemsSource = items;
+            if (items.Count == 0)
+            {
+                RemoteStatusText.Text = "Folder is empty or contains no supported media files.";
+            }
+        }
+        catch (Exception ex)
+        {
+            RemoteItemsListView.ItemsSource = null;
+            RemoteStatusText.Text = $"Connection error: {ex.Message}";
+            AppLogger.Error($"NetworkLibrary browse failed ({server.Type})", ex);
+        }
+        finally
+        {
+            RemoteLoadingRing.IsActive = false;
+            RemoteLoadingRing.Visibility = Visibility.Collapsed;
+        }
     }
 
     // --- Hidden Debug Mode & Crash Diagnostics ---

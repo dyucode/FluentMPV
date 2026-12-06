@@ -37,6 +37,9 @@
                     <MenuFlyoutItem Text="Open Stream URL... (Ctrl+U)" Click="OpenUrlButton_Click">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE774;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="Open NAS / Emby / WebDAV... (Ctrl+L)" Click="OpenNetworkLibraryButton_Click">
+                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8CE;" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
                     <MenuFlyoutItem Text="Load External Subtitle..." Click="LoadSubtitleButton_Click">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xED1E;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
@@ -168,13 +171,25 @@
 
                         <Button
                             Click="OpenUrlButton_Click"
-                            Padding="18,10"
+                            Padding="16,10"
                             CornerRadius="10"
                             Background="#1AFFFFFF"
                             BorderBrush="#26FFFFFF">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <FontIcon Glyph="&#xE774;" FontSize="14" />
                                 <TextBlock Text="Open URL" />
+                            </StackPanel>
+                        </Button>
+
+                        <Button
+                            Click="OpenNetworkLibraryButton_Click"
+                            Padding="16,10"
+                            CornerRadius="10"
+                            Background="#1AFFFFFF"
+                            BorderBrush="#26FFFFFF">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE8CE;" FontSize="14" />
+                                <TextBlock Text="NAS / Library" />
                             </StackPanel>
                         </Button>
                     </StackPanel>
@@ -963,6 +978,13 @@
                                 <ComboBoxItem Content="Subtitle Color: Cinema Yellow" Tag="#FFFFE066" />
                                 <ComboBoxItem Content="Subtitle Color: Ice Cyan" Tag="#FF7DD3FC" />
                             </ComboBox>
+
+                            <Button x:Name="RunSubtitlePluginBtn" HorizontalAlignment="Stretch" Click="RunSubtitlePluginButton_Click" CornerRadius="8" Margin="0,2,0,0">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon Glyph="&#xE945;" FontSize="12" />
+                                    <TextBlock Text="Generate Subtitle (Plugin)" FontSize="12" />
+                                </StackPanel>
+                            </Button>
                         </StackPanel>
 
                         <!-- Quick Actions -->
@@ -1235,11 +1257,29 @@
                             </ComboBox>
 
                             <Border Height="1" Background="#1AFFFFFF" Margin="0,4" />
-                            <TextBlock Text="ABOUT &amp; PRIVACY" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
+                            <TextBlock Text="MODULAR SUBTITLE PLUGIN (OPTIONAL CLI)" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
+                            <TextBox
+                                x:Name="SetSubPluginCommandBox"
+                                Header="External Subtitle Generator Command"
+                                PlaceholderText="e.g. whisper-cli -m ggml-base.bin -f &quot;{input}&quot; -osrt -of &quot;{output}&quot;"
+                                TextChanged="SettingsSubPlugin_TextChanged" />
+
+                            <Border Height="1" Background="#1AFFFFFF" Margin="0,4" />
+                            <TextBlock Text="ABOUT, UPDATES &amp; PRIVACY" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
                             <Border Padding="12" CornerRadius="10" Background="#14FFFFFF">
-                                <StackPanel Spacing="4">
-                                    <TextBlock Text="FluentMPV v0.5.0 · 100% Ad-Free · Zero Telemetry" FontSize="12.5" FontWeight="SemiBold" Foreground="#F0FFFFFF" />
-                                    <TextBlock Text="Native WinUI 3 + libmpv + Persistent D3D11 GPU Bridge. All settings &amp; history stay 100% local on your PC." FontSize="11.5" Foreground="#AAFFFFFF" TextWrapping="Wrap" />
+                                <StackPanel Spacing="8">
+                                    <TextBlock Text="FluentMPV v1.0.0 · 100% Ad-Free · Zero Telemetry" FontSize="12.5" FontWeight="SemiBold" Foreground="#F0FFFFFF" />
+                                    <TextBlock Text="Native WinUI 3 + libmpv + Persistent D3D11 GPU Bridge. All settings, NAS profiles &amp; watch history stay 100% local." FontSize="11.5" Foreground="#AAFFFFFF" TextWrapping="Wrap" />
+                                    <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">
+                                        <Button x:Name="CheckUpdatesBtn" Click="CheckUpdatesButton_Click" CornerRadius="8" Padding="12,5">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <FontIcon Glyph="&#xE895;" FontSize="12" />
+                                                <TextBlock Text="Check for Updates" FontSize="12" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="OpenReleasePageBtn" Content="Download Update" Click="OpenReleasePageButton_Click" Style="{StaticResource AccentButtonStyle}" CornerRadius="8" Padding="12,5" Visibility="Collapsed" />
+                                    </StackPanel>
+                                    <TextBlock x:Name="UpdateStatusText" Text="Update checks only run when you click the button above." FontSize="11" Foreground="#88FFFFFF" TextWrapping="Wrap" />
                                 </StackPanel>
                             </Border>
                         </StackPanel>
@@ -1253,6 +1293,154 @@
                         </Grid.ColumnDefinitions>
                         <Button Grid.Column="0" Content="Reset Defaults" Click="ResetSettingsButton_Click" CornerRadius="8" />
                         <Button Grid.Column="2" Content="Done" Style="{StaticResource AccentButtonStyle}" Click="CloseSettingsButton_Click" CornerRadius="8" Padding="20,7" />
+                    </Grid>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- Layer 9: Direct NAS & Media Library Browser Overlay (WebDAV / Emby / Jellyfin / SMB, Ctrl+L) -->
+        <Grid
+            x:Name="NetworkLibraryOverlay"
+            HorizontalAlignment="Stretch"
+            VerticalAlignment="Stretch"
+            Background="#A005060A"
+            Visibility="Collapsed"
+            PointerEntered="Osc_PointerEntered"
+            PointerExited="Osc_PointerExited">
+            <Border
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Width="820"
+                Height="580"
+                Padding="22,18"
+                CornerRadius="18"
+                Background="{StaticResource DrawerAcrylicBrush}"
+                BorderBrush="{StaticResource GlassBorderBrush}"
+                BorderThickness="1">
+                <Grid RowSpacing="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0">
+                        <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE8CE;" FontSize="16" Foreground="#60A5FA" />
+                            <TextBlock Text="NAS &amp; Media Servers (Direct Stream · Zero Transcoding)" FontSize="16" FontWeight="SemiBold" Foreground="#F4FFFFFF" />
+                        </StackPanel>
+                        <Button
+                            HorizontalAlignment="Right"
+                            Style="{StaticResource OscIconButtonStyle}"
+                            Click="CloseNetworkLibraryButton_Click"
+                            MinWidth="30"
+                            MinHeight="30"
+                            Padding="4">
+                            <FontIcon Glyph="&#xE711;" FontSize="12" />
+                        </Button>
+                    </Grid>
+
+                    <Grid Grid.Row="1" ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="265" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <!-- Left: Saved Servers + Add Server Form -->
+                        <Grid Grid.Column="0" RowSpacing="10">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <TextBlock Grid.Row="0" Text="SAVED SERVERS" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
+
+                            <ListView
+                                x:Name="ServerListView"
+                                Grid.Row="1"
+                                SelectionMode="Single"
+                                IsItemClickEnabled="True"
+                                ItemClick="ServerListView_ItemClick">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Padding="4,6" Spacing="2">
+                                            <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold" Foreground="#F0FFFFFF" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding BadgeText}" FontSize="10" Foreground="#60A5FA" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+
+                            <Border Grid.Row="2" Padding="10" CornerRadius="10" Background="#14FFFFFF" BorderBrush="#1AFFFFFF" BorderThickness="1">
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="ADD SERVER" FontSize="10" FontWeight="SemiBold" Foreground="#99FFFFFF" />
+                                    <ComboBox x:Name="NewServerTypeCombo" HorizontalAlignment="Stretch" SelectedIndex="0">
+                                        <ComboBoxItem Content="WebDAV (Alist / NAS)" Tag="webdav" />
+                                        <ComboBoxItem Content="Emby / Jellyfin" Tag="emby" />
+                                        <ComboBoxItem Content="SMB / LAN Folder" Tag="smb" />
+                                    </ComboBox>
+                                    <TextBox x:Name="NewServerNameBox" PlaceholderText="Display Name (e.g. Home NAS)" />
+                                    <TextBox x:Name="NewServerEndpointBox" PlaceholderText="https://nas:5244/dav or \\NAS\Movies" />
+                                    <TextBox x:Name="NewServerUserBox" PlaceholderText="Username (WebDAV optional)" />
+                                    <PasswordBox x:Name="NewServerSecretBox" PlaceholderText="Password or Emby/Jellyfin API Key" />
+                                    <Grid ColumnSpacing="6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Button Grid.Column="0" HorizontalAlignment="Stretch" Content="Add &amp; Connect" Style="{StaticResource AccentButtonStyle}" Click="AddServerButton_Click" CornerRadius="8" />
+                                        <Button Grid.Column="1" Content="Del" Click="DeleteServerButton_Click" CornerRadius="8" ToolTipService.ToolTip="Remove selected server" />
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+
+                        <!-- Right: Remote Folder / Media File Browser -->
+                        <Grid Grid.Column="1" RowSpacing="8">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <Grid Grid.Row="0" ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="RemoteBackBtn" Grid.Column="0" Click="RemoteBackButton_Click" CornerRadius="8" Padding="10,5" IsEnabled="False">
+                                    <FontIcon Glyph="&#xE72B;" FontSize="12" />
+                                </Button>
+                                <TextBlock x:Name="RemotePathText" Grid.Column="1" Text="Select or add a server on the left to browse 4K movies &amp; shows." FontSize="12" Foreground="#CCFFFFFF" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                <ProgressRing x:Name="RemoteLoadingRing" Grid.Column="2" Width="18" Height="18" IsActive="False" Visibility="Collapsed" />
+                            </Grid>
+
+                            <Border Grid.Row="1" CornerRadius="10" Background="#10FFFFFF" BorderBrush="#1AFFFFFF" BorderThickness="1">
+                                <ListView
+                                    x:Name="RemoteItemsListView"
+                                    SelectionMode="None"
+                                    IsItemClickEnabled="True"
+                                    ItemClick="RemoteItemsListView_ItemClick">
+                                    <ListView.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Padding="6,7" ColumnSpacing="10">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <FontIcon Grid.Column="0" Glyph="{Binding IconGlyph}" FontSize="14" Foreground="#93C5FD" />
+                                                <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="13" Foreground="#F0FFFFFF" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Grid.Column="2" Text="{Binding MetaText}" FontSize="11" Foreground="#88FFFFFF" FontFamily="Cascadia Mono, Consolas" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListView.ItemTemplate>
+                                </ListView>
+                            </Border>
+
+                            <TextBlock x:Name="RemoteStatusText" Grid.Row="2" Text="" FontSize="11.5" Foreground="#F87171" TextWrapping="Wrap" />
+                        </Grid>
                     </Grid>
                 </Grid>
             </Border>

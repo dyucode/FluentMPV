@@ -1,0 +1,28 @@
+﻿# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+PackageIdentifier: dyucode.FluentMPV
+PackageVersion: 1.0.0
+PackageLocale: en-US
+Publisher: dyucode
+PublisherUrl: https://github.com/dyucode
+PublisherSupportUrl: https://github.com/dyucode/FluentMPV/issues
+PackageName: FluentMPV
+PackageUrl: https://github.com/dyucode/FluentMPV
+License: GPL-3.0
+LicenseUrl: https://github.com/dyucode/FluentMPV/blob/main/LICENSE
+ShortDescription: Modern, 100% ad-free native Windows 11 video player built with WinUI 3 and libmpv.
+Description: >-
+  FluentMPV is an IINA-inspired native Windows 11 media player powered by libmpv and a persistent
+  Direct3D 11 GPU bridge. Features hover seekbar thumbnails, built-in GLSL shaders, dual subtitles,
+  direct NAS/WebDAV/Emby/Jellyfin streaming, Picture-in-Picture, and Stats for Nerds — 100% ad-free
+  with zero telemetry.
+Tags:
+  - video-player
+  - media-player
+  - mpv
+  - libmpv
+  - winui3
+  - hdr
+  - open-source
+ReleaseNotesUrl: https://github.com/dyucode/FluentMPV/releases/tag/v1.0.0
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

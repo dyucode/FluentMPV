@@ -507,3 +507,122 @@ public sealed class Phase2FeaturesTests
         Assert.True(engine.IsInitialized);
     }
 }
+
+public sealed class Phase3EcosystemTests
+{
+    [Fact]
+    public void WebDavPropfindParser_ExtractsFoldersAndAuthenticatedMediaUrls()
+    {
+        const string xml = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <d:multistatus xmlns:d="DAV:">
+              <d:response>
+                <d:href>/dav/movies/</d:href>
+                <d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat>
+              </d:response>
+              <d:response>
+                <d:href>/dav/movies/4K/</d:href>
+                <d:propstat><d:prop><d:displayname>4K</d:displayname><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat>
+              </d:response>
+              <d:response>
+                <d:href>/dav/movies/Dune_4K_HDR.mkv</d:href>
+                <d:propstat><d:prop><d:displayname>Dune_4K_HDR.mkv</d:displayname><d:getcontentlength>4294967296</d:getcontentlength></d:prop></d:propstat>
+              </d:response>
+              <d:response>
+                <d:href>/dav/movies/readme.txt</d:href>
+                <d:propstat><d:prop><d:displayname>readme.txt</d:displayname><d:getcontentlength>512</d:getcontentlength></d:prop></d:propstat>
+              </d:response>
+            </d:multistatus>
+            """;
+
+        var items = NetworkLibraryService.ParseWebDavPropfind(xml, "https://nas.local:5244/dav/movies/", "admin", "p@ss");
+        Assert.Equal(2, items.Count); // self & readme.txt excluded
+        Assert.True(items[0].IsFolder);
+        Assert.Equal("4K", items[0].Name);
+        Assert.False(items[1].IsFolder);
+        Assert.Equal("Dune_4K_HDR.mkv", items[1].Name);
+        Assert.Contains("admin:p%40ss@nas.local:5244", items[1].PlayableUrl);
+        Assert.Equal("4.00 GB", items[1].MetaText);
+    }
+
+    [Fact]
+    public void EmbyJellyfinParser_GeneratesZeroTranscodeDirectStreamUrls()
+    {
+        const string json = """
+            {
+              "Items": [
+                { "Id": "lib1", "Name": "Movies", "Type": "CollectionFolder", "IsFolder": true },
+                { "Id": "vid42", "Name": "Interstellar", "Type": "Movie", "IsFolder": false, "MediaSources": [ { "Size": 10737418240 } ] }
+              ]
+            }
+            """;
+
+        var items = NetworkLibraryService.ParseEmbyJellyfinItems(json, "http://192.168.1.10:8096/", "secretkey123");
+        Assert.Equal(2, items.Count);
+        Assert.True(items[0].IsFolder);
+        Assert.False(items[1].IsFolder);
+        Assert.Equal("http://192.168.1.10:8096/Videos/vid42/stream?static=true&api_key=secretkey123", items[1].PlayableUrl);
+        Assert.Equal("10.00 GB", items[1].MetaText);
+    }
+
+    [Fact]
+    public void NetworkServerStore_PersistsAddAndRemoveCleanly()
+    {
+        var tempFile = Path.Combine(Path.GetTempPath(), $"fluentmpv_servers_{Guid.NewGuid():N}.json");
+        try
+        {
+            var store = new NetworkServerStore(tempFile);
+            var profile = new NetworkServerProfile
+            {
+                Name = "Home Synology",
+                Type = NetworkServerType.WebDav,
+                Endpoint = "https://nas.home/dav"
+            };
+            store.AddOrUpdate(profile);
+
+            var reloaded = new NetworkServerStore(tempFile);
+            Assert.Single(reloaded.GetAll());
+            Assert.Equal("Home Synology", reloaded.GetAll()[0].Name);
+
+            reloaded.Remove(profile.Id);
+            Assert.Empty(new NetworkServerStore(tempFile).GetAll());
+        }
+        finally
+        {
+            if (File.Exists(tempFile)) File.Delete(tempFile);
+        }
+    }
+
+    [Fact]
+    public void UpdateChecker_ParsesGitHubReleaseTagAndComparesVersions()
+    {
+        const string newerJson = """{"tag_name":"v1.1.0","html_url":"https://github.com/dyucode/FluentMPV/releases/tag/v1.1.0"}""";
+        var resNew = UpdateCheckerService.ParseReleaseJson(newerJson, new Version(1, 0, 0));
+        Assert.True(resNew.Success);
+        Assert.True(resNew.UpdateAvailable);
+        Assert.Equal("1.1.0", resNew.LatestVersion);
+
+        const string sameJson = """{"tag_name":"v1.0.0","html_url":"https://github.com/dyucode/FluentMPV/releases/tag/v1.0.0"}""";
+        var resSame = UpdateCheckerService.ParseReleaseJson(sameJson, new Version(1, 0, 0));
+        Assert.True(resSame.Success);
+        Assert.False(resSame.UpdateAvailable);
+    }
+
+    [Fact]
+    public void SubtitlePluginService_ExpandsQuotedAndUnquotedTemplatesSafely()
+    {
+        var (exe1, args1) = SubtitlePluginService.ExpandCommandTemplate(
+            "\"C:\\Tools\\whisper-cli.exe\" -m base.bin -f \"{input}\" -of \"{output}\"",
+            "D:\\Movies\\test.mkv",
+            "C:\\Subs\\test.srt");
+        Assert.Equal(@"C:\Tools\whisper-cli.exe", exe1);
+        Assert.Equal("-m base.bin -f \"D:\\Movies\\test.mkv\" -of \"C:\\Subs\\test.srt\"", args1);
+
+        var (exe2, args2) = SubtitlePluginService.ExpandCommandTemplate(
+            "faster-whisper \"{input}\" \"{output}\"",
+            "D:\\a.mp4",
+            "D:\\a.srt");
+        Assert.Equal("faster-whisper", exe2);
+        Assert.Equal("\"D:\\a.mp4\" \"D:\\a.srt\"", args2);
+    }
+}

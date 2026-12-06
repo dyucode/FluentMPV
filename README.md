@@ -56,6 +56,8 @@ macOS has **IINA** — a gorgeous, native, modern video player built on `libmpv`
 - **Built-in One-Click GLSL Shaders & Visual Presets**: Toggle built-in `Anime Crisp LineArt`, `Cinema Adaptive Sharpen (CAS)`, and `HDR Micro-Contrast Clarity` GLSL shaders live, alongside 5 visual presets, aspect ratios, rotation, Color EQ, and live GPU/CPU decoder switching (`Auto` / `Force GPU` / `Force CPU`).
 - **Dual Subtitles & Visual Subtitle Styling**: Display primary + secondary subtitles simultaneously (`secondary-sid`), drag & drop `.srt`/`.ass`/`.vtt` files, fine-tune delay (`±0.1s`), and customize font family, size, vertical position, and color live.
 - **Mini Music Mode (Pure Audio)**: Automatically presents a frosted-glass album card with live audio metadata (`FLAC · 96 kHz · Stereo`) when playing `.mp3`/`.flac`/`.wav`/`.opus` files instead of a blank black screen.
+- **Direct NAS & Media Server Streaming (`Ctrl+L`)**: Built-in browser for **WebDAV** (Alist / Nextcloud / Synology), **Emby / Jellyfin** (lossless `static=true` direct stream — zero server transcoding), and **SMB / LAN shares** with local server bookmarks.
+- **Optional Modular Subtitle Extension & Zero-Telemetry Updater**: Plug in any external local CLI subtitle generator (e.g. `whisper.cpp` / `faster-whisper`) via Settings without bloating the player core, plus a strictly manual on-demand GitHub Releases update checker.
 - **Modern Settings & Native OS Polish**: Persistent JSON settings (`Ctrl+,`), Single-Instance window reuse (`<5ms` Named Pipe), Display Sleep Inhibition, Cursor Auto-Hide, Picture-in-Picture (`CompactOverlay`, `P`), Right-Click Context Menu, Windows 11 SMTC media keys, YouTube-style **Stats for Nerds (`I`)**, and a hidden **Crash Black-Box Debug Mode (`Ctrl+Shift+D`)**.
 
 ---
@@ -102,7 +104,7 @@ cd FluentMPV
 # 3. Build & launch directly
 dotnet run --project src\WinUIMpvPlayer\WinUIMpvPlayer.csproj -c Release -r win-x64
 
-# 4. (Optional) Build self-contained Windows Installer (dist\FluentMPV-Setup-0.5.0-x64.exe)
+# 4. (Optional) Build self-contained Windows Installer (dist\FluentMPV-Setup-1.0.0-x64.exe)
 .\scripts\build-installer.ps1
 ```
 
@@ -125,7 +127,7 @@ dotnet run --project src\WinUIMpvPlayer\WinUIMpvPlayer.csproj -c Release -r win-
 | `,` / `.` | Frame Step Backward / Forward |
 | `[` / `]` / `Backspace` | Decrease / Increase / Reset Speed (`1.0x`) |
 | `S` | Save Screenshot (`Pictures\FluentMPV`) |
-| `Ctrl+O` / `Ctrl+U` | Open Local File / Open Network Stream URL |
+| `Ctrl+O` / `Ctrl+U` / `Ctrl+L` | Open Local File / Network Stream URL / NAS & Emby Library |
 
 ---
 
@@ -143,9 +145,9 @@ We are committed to keeping **FluentMPV** ultra-lightweight while adding the hig
 - [x] **Instant Seekbar Thumbnail Previews (`v0.5`)** (dedicated async `libmpv` SW worker + LRU cache)
 - [x] **Dual Subtitles & Custom Subtitle Styling (`v0.5`)** (secondary track + font, size, color, position)
 - [x] **Built-in One-Click GLSL Shaders, Mini Music Mode & Persistent Settings (`v0.5`)**
-- [ ] **Open-Source Code Signing (SignPath) & `winget` Package Distribution (`v1.0`)**
-- [ ] **Direct NAS & Cloud Streaming** (WebDAV / SMB / Emby / Jellyfin direct playback)
-- [ ] **Optional Modular AI Subtitle Plugin** (on-demand Whisper/LLM bilingual subtitles without bloating core)
+- [x] **Direct NAS & Cloud Streaming (`v1.0`)** (WebDAV / SMB / Emby / Jellyfin lossless direct playback)
+- [x] **Optional Modular AI Subtitle Plugin Hook & Zero-Telemetry Update Checker (`v1.0`)**
+- [x] **Code Signing (SignPath CI) & `winget` Manifest Automation (`v1.0`)** (see [docs/RELEASE_AND_SIGNING.md](docs/RELEASE_AND_SIGNING.md))
 
 ---
 

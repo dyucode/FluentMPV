@@ -1,6 +1,6 @@
 #define MyAppName "FluentMPV"
 #ifndef MyAppVersion
-#define MyAppVersion "0.5.0"
+#define MyAppVersion "1.0.0"
 #endif
 #define MyAppPublisher "dyucode"
 #define MyAppURL "https://github.com/dyucode/FluentMPV"

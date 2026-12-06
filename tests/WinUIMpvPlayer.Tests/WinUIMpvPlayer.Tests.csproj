@@ -25,12 +25,15 @@
     <Compile Include="..\..\src\WinUIMpvPlayer\Core\FolderPlaylistScanner.cs" Link="Core\FolderPlaylistScanner.cs" />
     <Compile Include="..\..\src\WinUIMpvPlayer\Core\MpvNative.cs" Link="Core\MpvNative.cs" />
     <Compile Include="..\..\src\WinUIMpvPlayer\Core\MpvPlayerEngine.cs" Link="Core\MpvPlayerEngine.cs" />
+    <Compile Include="..\..\src\WinUIMpvPlayer\Core\NetworkLibraryService.cs" Link="Core\NetworkLibraryService.cs" />
     <Compile Include="..\..\src\WinUIMpvPlayer\Core\OscVisibilityController.cs" Link="Core\OscVisibilityController.cs" />
     <Compile Include="..\..\src\WinUIMpvPlayer\Core\PlaybackSeekController.cs" Link="Core\PlaybackSeekController.cs" />
     <Compile Include="..\..\src\WinUIMpvPlayer\Core\PlaybackStatsSnapshot.cs" Link="Core\PlaybackStatsSnapshot.cs" />
     <Compile Include="..\..\src\WinUIMpvPlayer\Core\SeekbarThumbnailService.cs" Link="Core\SeekbarThumbnailService.cs" />
     <Compile Include="..\..\src\WinUIMpvPlayer\Core\ShaderManager.cs" Link="Core\ShaderManager.cs" />
+    <Compile Include="..\..\src\WinUIMpvPlayer\Core\SubtitlePluginService.cs" Link="Core\SubtitlePluginService.cs" />
     <Compile Include="..\..\src\WinUIMpvPlayer\Core\TrackItem.cs" Link="Core\TrackItem.cs" />
+    <Compile Include="..\..\src\WinUIMpvPlayer\Core\UpdateCheckerService.cs" Link="Core\UpdateCheckerService.cs" />
     <Compile Include="..\..\src\WinUIMpvPlayer\Core\WatchHistoryStore.cs" Link="Core\WatchHistoryStore.cs" />
   </ItemGroup>
 
