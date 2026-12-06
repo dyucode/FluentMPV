@@ -1,0 +1,940 @@
+using System.Collections.ObjectModel;
+using Microsoft.UI;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Graphics;
+using Windows.Storage;
+using Windows.Storage.Pickers;
+using Windows.System;
+using WinRT.Interop;
+using WinUIMpvPlayer.Core;
+
+namespace WinUIMpvPlayer.UI;
+
+public sealed partial class MainWindow : Window
+{
+    private static readonly HashSet<string> SubtitleExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".srt", ".ass", ".ssa", ".vtt", ".sub", ".idx", ".sup", ".lrc"
+    };
+
+    private static readonly HashSet<string> MediaExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm", ".m4v", ".ts", ".m2ts", ".mpg", ".mpeg", ".3gp",
+        ".mp3", ".flac", ".wav", ".aac", ".ogg", ".m4a", ".opus"
+    };
+
+    private readonly MpvPlayerEngine _engine = new();
+    private readonly ObservableCollection<PlaylistEntry> _playlist = new();
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _autoHideTimer;
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _osdTimer;
+
+    private AppWindow? _appWindow;
+    private int _currentPlaylistIndex = -1;
+    private bool _isUpdatingSeekSlider;
+    private bool _isUpdatingVolumeSlider;
+    private bool _isUpdatingTrackCombos;
+    private bool _isPointerOverControls;
+    private bool _isFullscreen;
+    private bool _isAlwaysOnTop;
+    private bool _isSeekDragging;
+    private double _subDelayTotal;
+    private readonly string? _initialFile;
+
+    public MainWindow(string? initialFile = null)
+    {
+        _initialFile = initialFile;
+        InitializeComponent();
+
+        ConfigureWindowChrome();
+
+        _autoHideTimer = DispatcherQueue.CreateTimer();
+        _autoHideTimer.Interval = TimeSpan.FromSeconds(2.4);
+        _autoHideTimer.IsRepeating = false;
+        _autoHideTimer.Tick += (_, _) => HideChromeIfIdle();
+
+        _osdTimer = DispatcherQueue.CreateTimer();
+        _osdTimer.Interval = TimeSpan.FromSeconds(1.25);
+        _osdTimer.IsRepeating = false;
+        _osdTimer.Tick += (_, _) => OsdFeedbackPill.Opacity = 0;
+
+        PlaylistListView.ItemsSource = _playlist;
+
+        // Track SeekSlider pointer press/release for smooth scrubbing
+        SeekSlider.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => _isSeekDragging = true), true);
+        SeekSlider.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, _) => FinishSeekDrag()), true);
+
+        InitializeEngine();
+        Closed += MainWindow_Closed;
+        RootGrid.Loaded += MainWindow_Loaded;
+    }
+
+    private void ConfigureWindowChrome()
+    {
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(AppTitleBar);
+
+        // Apply Windows 11 Mica backdrop on empty state
+        try
+        {
+            SystemBackdrop = new MicaBackdrop { Kind = Microsoft.UI.Composition.SystemBackdrops.MicaKind.BaseAlt };
+        }
+        catch
+        {
+            // Fallback to solid dark background if Mica unavailable
+        }
+
+        var hwnd = WindowNative.GetWindowHandle(this);
+        var windowId = Win32Interop.GetWindowIdFromWindow(hwnd);
+        _appWindow = AppWindow.GetFromWindowId(windowId);
+
+        if (_appWindow != null)
+        {
+            _appWindow.Resize(new SizeInt32(1440, 860));
+
+            if (AppWindowTitleBar.IsCustomizationSupported())
+            {
+                var tb = _appWindow.TitleBar;
+                tb.ExtendsContentIntoTitleBar = true;
+                tb.ButtonBackgroundColor = Colors.Transparent;
+                tb.ButtonInactiveBackgroundColor = Colors.Transparent;
+                tb.ButtonHoverBackgroundColor = Windows.UI.Color.FromArgb(40, 255, 255, 255);
+                tb.ButtonPressedBackgroundColor = Windows.UI.Color.FromArgb(70, 255, 255, 255);
+                tb.ButtonForegroundColor = Windows.UI.Color.FromArgb(230, 255, 255, 255);
+                tb.ButtonInactiveForegroundColor = Windows.UI.Color.FromArgb(140, 255, 255, 255);
+            }
+        }
+    }
+
+    private void InitializeEngine()
+    {
+        try
+        {
+            _engine.Initialize();
+            _engine.PauseChanged += OnEnginePauseChanged;
+            _engine.TimeChanged += OnEngineTimeChanged;
+            _engine.VolumeChanged += OnEngineVolumeChanged;
+            _engine.SpeedChanged += OnEngineSpeedChanged;
+            _engine.TitleChanged += OnEngineTitleChanged;
+            _engine.VideoSizeChanged += OnEngineVideoSizeChanged;
+            _engine.TracksChanged += OnEngineTracksChanged;
+            _engine.BufferingChanged += OnEngineBufferingChanged;
+            _engine.FileLoaded += OnEngineFileLoaded;
+            _engine.MediaEnded += OnEngineMediaEnded;
+
+            VideoView.AttachEngine(_engine);
+        }
+        catch (Exception ex)
+        {
+            InitStatusText.Text = $"libmpv initialization failed: {ex.Message}\nRun scripts/fetch-libmpv.ps1 to download libmpv-2.dll.";
+            InitStatusText.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void MainWindow_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (!string.IsNullOrEmpty(VideoView.InitializationError))
+        {
+            InitStatusText.Text = $"GPU Renderer Error: {VideoView.InitializationError}";
+            InitStatusText.Visibility = Visibility.Visible;
+        }
+
+        if (!string.IsNullOrWhiteSpace(_initialFile))
+        {
+            OpenPaths(new[] { _initialFile });
+        }
+
+        RootGrid.Focus(FocusState.Programmatic);
+    }
+
+    private void MainWindow_Closed(object sender, WindowEventArgs args)
+    {
+        _autoHideTimer.Stop();
+        _osdTimer.Stop();
+        VideoView.Dispose();
+        _engine.Dispose();
+    }
+
+    // --- Engine Event Handlers ---
+    private void OnEnginePauseChanged(bool isPaused)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            PlayPauseIcon.Glyph = isPaused ? "\uE768" : "\uE769";
+            if (isPaused)
+            {
+                ShowChrome(keepVisible: true);
+            }
+            else
+            {
+                ResetAutoHideTimer();
+            }
+        });
+    }
+
+    private void OnEngineTimeChanged(double position, double duration)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!_isSeekDragging && duration > 0)
+            {
+                _isUpdatingSeekSlider = true;
+                SeekSlider.Maximum = duration;
+                SeekSlider.Value = Math.Clamp(position, 0, duration);
+                _isUpdatingSeekSlider = false;
+            }
+
+            CurrentTimeText.Text = FormatTime(position);
+            DurationText.Text = FormatTime(duration);
+        });
+    }
+
+    private void OnEngineVolumeChanged(double volume, bool muted)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            _isUpdatingVolumeSlider = true;
+            VolumeSlider.Value = Math.Clamp(volume, 0, 150);
+            _isUpdatingVolumeSlider = false;
+
+            VolumeIcon.Glyph = muted || volume <= 0.1
+                ? "\uE74F"
+                : volume < 50 ? "\uE993" : "\uE767";
+        });
+    }
+
+    private void OnEngineSpeedChanged(double speed)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            SpeedLabel.Text = $"{speed:0.##}x";
+        });
+    }
+
+    private void OnEngineTitleChanged(string title)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            var display = string.IsNullOrWhiteSpace(title) ? "WinUI MPV Player" : title;
+            TitleText.Text = display;
+            Title = $"{display} — WinUI MPV Player";
+        });
+    }
+
+    private void OnEngineVideoSizeChanged(int width, int height)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (width > 0 && height > 0)
+            {
+                var tier = height >= 2100 ? "4K · " : height >= 1060 ? "1080p · " : height >= 700 ? "720p · " : "";
+                ResolutionText.Text = $"{tier}{width}×{height}";
+                ResolutionBadge.Visibility = Visibility.Visible;
+                EngineInfoText.Text = $"libmpv · {width}×{height} · Hardware Decode (auto-safe)";
+            }
+            else
+            {
+                ResolutionBadge.Visibility = Visibility.Collapsed;
+            }
+        });
+    }
+
+    private void OnEngineTracksChanged(IReadOnlyList<TrackItem> audioTracks, IReadOnlyList<TrackItem> subTracks)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            _isUpdatingTrackCombos = true;
+
+            AudioTrackCombo.ItemsSource = audioTracks;
+            AudioTrackCombo.SelectedItem = audioTracks.FirstOrDefault(t => t.IsSelected) ?? audioTracks.FirstOrDefault();
+
+            SubtitleTrackCombo.ItemsSource = subTracks;
+            SubtitleTrackCombo.SelectedItem = subTracks.FirstOrDefault(t => t.IsSelected) ?? subTracks.FirstOrDefault();
+
+            _isUpdatingTrackCombos = false;
+        });
+    }
+
+    private void OnEngineBufferingChanged(bool isBuffering)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            BufferingBadge.Visibility = isBuffering ? Visibility.Visible : Visibility.Collapsed;
+        });
+    }
+
+    private void OnEngineFileLoaded()
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            _subDelayTotal = 0;
+            WelcomeOverlay.Visibility = Visibility.Collapsed;
+            ShowChrome();
+        });
+    }
+
+    private void OnEngineMediaEnded(bool naturalEof)
+    {
+        if (!naturalEof) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_currentPlaylistIndex >= 0 && _currentPlaylistIndex + 1 < _playlist.Count)
+            {
+                PlayPlaylistIndex(_currentPlaylistIndex + 1);
+            }
+            else
+            {
+                ShowChrome(keepVisible: true);
+            }
+        });
+    }
+
+    // --- File & Playlist Loading ---
+    private void OpenPaths(IEnumerable<string> paths, bool appendOnly = false)
+    {
+        var mediaList = new List<string>();
+        var subList = new List<string>();
+
+        foreach (var path in paths)
+        {
+            var ext = Path.GetExtension(path);
+            if (SubtitleExtensions.Contains(ext))
+            {
+                subList.Add(path);
+            }
+            else
+            {
+                mediaList.Add(path);
+            }
+        }
+
+        if (subList.Count > 0 && _engine.HasMedia)
+        {
+            foreach (var sub in subList)
+            {
+                _engine.AddExternalSubtitle(sub);
+            }
+            ShowOsd("\uED1E", $"Loaded subtitle: {Path.GetFileName(subList[0])}");
+        }
+
+        if (mediaList.Count == 0)
+        {
+            return;
+        }
+
+        if (!appendOnly)
+        {
+            _playlist.Clear();
+            _currentPlaylistIndex = -1;
+        }
+
+        int startIdx = _playlist.Count;
+        foreach (var item in mediaList)
+        {
+            var name = Uri.TryCreate(item, UriKind.Absolute, out var uri) && (uri.Scheme is "http" or "https")
+                ? item
+                : Path.GetFileName(item);
+
+            _playlist.Add(new PlaylistEntry
+            {
+                PathOrUrl = item,
+                DisplayName = string.IsNullOrWhiteSpace(name) ? item : name
+            });
+        }
+
+        if (!appendOnly || !_engine.HasMedia)
+        {
+            PlayPlaylistIndex(startIdx);
+        }
+        else
+        {
+            ShowOsd("\uE90B", $"Added {mediaList.Count} item(s) to playlist");
+        }
+    }
+
+    private void PlayPlaylistIndex(int index)
+    {
+        if (index < 0 || index >= _playlist.Count)
+        {
+            return;
+        }
+
+        _currentPlaylistIndex = index;
+        PlaylistListView.SelectedIndex = index;
+        var entry = _playlist[index];
+        TitleText.Text = entry.DisplayName;
+        WelcomeOverlay.Visibility = Visibility.Collapsed;
+        _engine.LoadFile(entry.PathOrUrl);
+        ShowChrome();
+    }
+
+    // --- Drag & Drop ---
+    private void RootGrid_DragOver(object sender, DragEventArgs e)
+    {
+        if (e.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            e.AcceptedOperation = DataPackageOperation.Copy;
+            e.DragUIOverride.Caption = "Play with WinUI MPV Player";
+            e.DragUIOverride.IsCaptionVisible = true;
+        }
+    }
+
+    private async void RootGrid_Drop(object sender, DragEventArgs e)
+    {
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            return;
+        }
+
+        var items = await e.DataView.GetStorageItemsAsync();
+        var paths = items.OfType<StorageFile>().Select(f => f.Path).ToList();
+        if (paths.Count > 0)
+        {
+            OpenPaths(paths);
+        }
+    }
+
+    // --- Chrome Auto-Hide & OSD ---
+    private void ShowChrome(bool keepVisible = false)
+    {
+        TopChrome.Opacity = 1;
+        if (_engine.HasMedia)
+        {
+            FloatingOsc.Opacity = 1;
+            FloatingOsc.IsHitTestVisible = true;
+        }
+
+        if (keepVisible || _isPointerOverControls || SideDrawer.Visibility == Visibility.Visible || _engine.IsPaused)
+        {
+            _autoHideTimer.Stop();
+        }
+        else
+        {
+            ResetAutoHideTimer();
+        }
+    }
+
+    private void ResetAutoHideTimer()
+    {
+        if (!_engine.HasMedia || _engine.IsPaused || _isPointerOverControls || SideDrawer.Visibility == Visibility.Visible)
+        {
+            _autoHideTimer.Stop();
+            return;
+        }
+
+        _autoHideTimer.Stop();
+        _autoHideTimer.Start();
+    }
+
+    private void HideChromeIfIdle()
+    {
+        if (!_engine.HasMedia || _engine.IsPaused || _isPointerOverControls || SideDrawer.Visibility == Visibility.Visible)
+        {
+            return;
+        }
+
+        TopChrome.Opacity = 0;
+        FloatingOsc.Opacity = 0;
+        FloatingOsc.IsHitTestVisible = false;
+    }
+
+    private void ShowOsd(string glyph, string text)
+    {
+        OsdIcon.Glyph = glyph;
+        OsdText.Text = text;
+        OsdFeedbackPill.Opacity = 1;
+        _osdTimer.Stop();
+        _osdTimer.Start();
+    }
+
+    // --- Pointer & Keyboard Interaction ---
+    private void RootGrid_PointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        ShowChrome();
+    }
+
+    private void RootGrid_PointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (_engine.HasMedia && !_engine.IsPaused && SideDrawer.Visibility == Visibility.Collapsed)
+        {
+            _autoHideTimer.Stop();
+            _autoHideTimer.Start();
+        }
+    }
+
+    private void Osc_PointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        _isPointerOverControls = true;
+        ShowChrome(keepVisible: true);
+    }
+
+    private void Osc_PointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        _isPointerOverControls = false;
+        ResetAutoHideTimer();
+    }
+
+    private void RootGrid_PointerWheelChanged(object sender, PointerRoutedEventArgs e)
+    {
+        if (SideDrawer.Visibility == Visibility.Visible && _isPointerOverControls)
+        {
+            return;
+        }
+
+        var delta = e.GetCurrentPoint(RootGrid).Properties.MouseWheelDelta;
+        var step = delta > 0 ? 5 : -5;
+        var nextVol = Math.Clamp(_engine.Volume + step, 0, 150);
+        _engine.SetVolume(nextVol);
+        ShowOsd(nextVol <= 0 ? "\uE74F" : "\uE767", $"Volume {Math.Round(nextVol)}%");
+        e.Handled = true;
+    }
+
+    private void VideoSurface_Tapped(object sender, TappedRoutedEventArgs e)
+    {
+        RootGrid.Focus(FocusState.Programmatic);
+        if (SideDrawer.Visibility == Visibility.Visible)
+        {
+            SideDrawer.Visibility = Visibility.Collapsed;
+            ResetAutoHideTimer();
+        }
+    }
+
+    private void VideoSurface_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        if (_engine.HasMedia)
+        {
+            ToggleFullscreen();
+        }
+    }
+
+    private void RootGrid_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        var ctrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        var shift = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+
+        if (ctrl && e.Key == VirtualKey.O)
+        {
+            OpenFileButton_Click(this, new RoutedEventArgs());
+            e.Handled = true;
+            return;
+        }
+
+        if (ctrl && e.Key == VirtualKey.U)
+        {
+            OpenUrlButton_Click(this, new RoutedEventArgs());
+            e.Handled = true;
+            return;
+        }
+
+        switch (e.Key)
+        {
+            case VirtualKey.Space:
+                if (_engine.HasMedia)
+                {
+                    _engine.TogglePause();
+                    ShowOsd(_engine.IsPaused ? "\uE768" : "\uE769", _engine.IsPaused ? "Play" : "Pause");
+                    e.Handled = true;
+                }
+                break;
+
+            case VirtualKey.Left:
+                if (_engine.HasMedia)
+                {
+                    var sec = shift ? -30 : -5;
+                    _engine.SeekRelative(sec);
+                    ShowOsd("\uED3C", $"{sec}s");
+                    e.Handled = true;
+                }
+                break;
+
+            case VirtualKey.Right:
+                if (_engine.HasMedia)
+                {
+                    var sec = shift ? 30 : 5;
+                    _engine.SeekRelative(sec);
+                    ShowOsd("\uED3D", $"+{sec}s");
+                    e.Handled = true;
+                }
+                break;
+
+            case VirtualKey.Up:
+                {
+                    var v = Math.Clamp(_engine.Volume + 5, 0, 150);
+                    _engine.SetVolume(v);
+                    ShowOsd("\uE767", $"Volume {Math.Round(v)}%");
+                    e.Handled = true;
+                }
+                break;
+
+            case VirtualKey.Down:
+                {
+                    var v = Math.Clamp(_engine.Volume - 5, 0, 150);
+                    _engine.SetVolume(v);
+                    ShowOsd(v <= 0 ? "\uE74F" : "\uE767", $"Volume {Math.Round(v)}%");
+                    e.Handled = true;
+                }
+                break;
+
+            case VirtualKey.M:
+                _engine.ToggleMute();
+                ShowOsd(!_engine.IsMuted ? "\uE74F" : "\uE767", !_engine.IsMuted ? "Muted" : "Unmuted");
+                e.Handled = true;
+                break;
+
+            case VirtualKey.F:
+            case VirtualKey.Enter:
+                ToggleFullscreen();
+                e.Handled = true;
+                break;
+
+            case VirtualKey.Escape:
+                if (SideDrawer.Visibility == Visibility.Visible)
+                {
+                    SideDrawer.Visibility = Visibility.Collapsed;
+                    ResetAutoHideTimer();
+                }
+                else if (_isFullscreen)
+                {
+                    ToggleFullscreen();
+                }
+                e.Handled = true;
+                break;
+
+            case VirtualKey.S:
+                if (_engine.HasMedia)
+                {
+                    TakeScreenshotAndNotify();
+                    e.Handled = true;
+                }
+                break;
+
+            case VirtualKey.Back:
+                _engine.SetSpeed(1.0);
+                ShowOsd("\uEC4A", "Speed 1.0x");
+                e.Handled = true;
+                break;
+
+            case (VirtualKey)188: // ',' frame back
+                if (_engine.HasMedia)
+                {
+                    _engine.FrameBackStep();
+                    ShowOsd("\uE892", "Previous Frame");
+                    e.Handled = true;
+                }
+                break;
+
+            case (VirtualKey)190: // '.' frame forward
+                if (_engine.HasMedia)
+                {
+                    _engine.FrameStep();
+                    ShowOsd("\uE893", "Next Frame");
+                    e.Handled = true;
+                }
+                break;
+
+            case (VirtualKey)219: // '[' slower
+                {
+                    var sp = Math.Max(0.25, Math.Round(_engine.Speed - 0.25, 2));
+                    _engine.SetSpeed(sp);
+                    ShowOsd("\uEC4A", $"Speed {sp:0.##}x");
+                    e.Handled = true;
+                }
+                break;
+
+            case (VirtualKey)221: // ']' faster
+                {
+                    var sp = Math.Min(4.0, Math.Round(_engine.Speed + 0.25, 2));
+                    _engine.SetSpeed(sp);
+                    ShowOsd("\uEC4A", $"Speed {sp:0.##}x");
+                    e.Handled = true;
+                }
+                break;
+        }
+    }
+
+    // --- Transport & Button Handlers ---
+    private async void OpenFileButton_Click(object sender, RoutedEventArgs e)
+    {
+        var files = await PickMediaFilesAsync();
+        if (files.Count > 0)
+        {
+            OpenPaths(files.Select(f => f.Path));
+        }
+    }
+
+    private async void AddToPlaylistButton_Click(object sender, RoutedEventArgs e)
+    {
+        var files = await PickMediaFilesAsync();
+        if (files.Count > 0)
+        {
+            OpenPaths(files.Select(f => f.Path), appendOnly: true);
+        }
+    }
+
+    private async Task<IReadOnlyList<StorageFile>> PickMediaFilesAsync()
+    {
+        var picker = new FileOpenPicker
+        {
+            ViewMode = PickerViewMode.List,
+            SuggestedStartLocation = PickerLocationId.VideosLibrary
+        };
+        foreach (var ext in MediaExtensions)
+        {
+            picker.FileTypeFilter.Add(ext);
+        }
+        picker.FileTypeFilter.Add("*");
+
+        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+        return await picker.PickMultipleFilesAsync();
+    }
+
+    private async void OpenUrlButton_Click(object sender, RoutedEventArgs e)
+    {
+        var input = new TextBox
+        {
+            PlaceholderText = "https://... (Direct stream, HLS, or yt-dlp URL)",
+            MinWidth = 380
+        };
+
+        var dialog = new ContentDialog
+        {
+            Title = "Open Network Stream",
+            Content = input,
+            PrimaryButtonText = "Play",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = RootGrid.XamlRoot
+        };
+
+        var result = await dialog.ShowAsync();
+        if (result == ContentDialogResult.Primary && !string.IsNullOrWhiteSpace(input.Text))
+        {
+            OpenPaths(new[] { input.Text.Trim() });
+        }
+    }
+
+    private void PlayPauseButton_Click(object sender, RoutedEventArgs e) => _engine.TogglePause();
+    private void SeekBackButton_Click(object sender, RoutedEventArgs e) { _engine.SeekRelative(-10); ShowOsd("\uED3C", "-10s"); }
+    private void SeekForwardButton_Click(object sender, RoutedEventArgs e) { _engine.SeekRelative(30); ShowOsd("\uED3D", "+30s"); }
+    private void MuteButton_Click(object sender, RoutedEventArgs e) => _engine.ToggleMute();
+
+    private void PrevItemButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_currentPlaylistIndex > 0)
+        {
+            PlayPlaylistIndex(_currentPlaylistIndex - 1);
+        }
+    }
+
+    private void NextItemButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_currentPlaylistIndex >= 0 && _currentPlaylistIndex + 1 < _playlist.Count)
+        {
+            PlayPlaylistIndex(_currentPlaylistIndex + 1);
+        }
+    }
+
+    private void SeekSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
+    {
+        if (_isUpdatingSeekSlider || !_engine.HasMedia)
+        {
+            return;
+        }
+
+        if (_isSeekDragging)
+        {
+            CurrentTimeText.Text = FormatTime(e.NewValue);
+        }
+        else if (Math.Abs(e.NewValue - _engine.Position) > 0.6)
+        {
+            // Direct click on timeline track
+            _engine.SeekAbsolute(e.NewValue);
+        }
+    }
+
+    private void SeekSlider_PointerCaptureLost(object sender, PointerRoutedEventArgs e) => FinishSeekDrag();
+
+    private void FinishSeekDrag()
+    {
+        if (!_isSeekDragging) return;
+        _isSeekDragging = false;
+        _engine.SeekAbsolute(SeekSlider.Value);
+    }
+
+    private void VolumeSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
+    {
+        if (_isUpdatingVolumeSlider) return;
+        _engine.SetVolume(e.NewValue);
+    }
+
+    private void SpeedMenu_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuFlyoutItem item && double.TryParse(item.Tag?.ToString(), System.Globalization.CultureInfo.InvariantCulture, out var speed))
+        {
+            _engine.SetSpeed(speed);
+            ShowOsd("\uEC4A", $"Speed {speed:0.##}x");
+        }
+    }
+
+    private void PinButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_appWindow?.Presenter is OverlappedPresenter overlapped)
+        {
+            _isAlwaysOnTop = !_isAlwaysOnTop;
+            overlapped.IsAlwaysOnTop = _isAlwaysOnTop;
+            PinIcon.Glyph = _isAlwaysOnTop ? "\uE840" : "\uE718";
+            ShowOsd("\uE718", _isAlwaysOnTop ? "Always on Top: On" : "Always on Top: Off");
+        }
+    }
+
+    private void FullscreenButton_Click(object sender, RoutedEventArgs e) => ToggleFullscreen();
+
+    private void ToggleFullscreen()
+    {
+        if (_appWindow == null) return;
+
+        _isFullscreen = !_isFullscreen;
+        _appWindow.SetPresenter(_isFullscreen ? AppWindowPresenterKind.FullScreen : AppWindowPresenterKind.Default);
+        FullscreenIcon.Glyph = _isFullscreen ? "\uE73F" : "\uE740";
+    }
+
+    // --- Side Drawer ---
+    private void TracksDrawerButton_Click(object sender, RoutedEventArgs e) => ToggleDrawer(showPlaylist: false);
+    private void PlaylistDrawerButton_Click(object sender, RoutedEventArgs e) => ToggleDrawer(showPlaylist: true);
+    private void TabTracksBtn_Click(object sender, RoutedEventArgs e) => SwitchDrawerTab(showPlaylist: false);
+    private void TabPlaylistBtn_Click(object sender, RoutedEventArgs e) => SwitchDrawerTab(showPlaylist: true);
+    private void CloseDrawerButton_Click(object sender, RoutedEventArgs e)
+    {
+        SideDrawer.Visibility = Visibility.Collapsed;
+        ResetAutoHideTimer();
+    }
+
+    private void ToggleDrawer(bool showPlaylist)
+    {
+        bool alreadyShowingTarget = SideDrawer.Visibility == Visibility.Visible &&
+                                    ((showPlaylist && PlaylistPanel.Visibility == Visibility.Visible) ||
+                                     (!showPlaylist && TracksPanel.Visibility == Visibility.Visible));
+
+        if (alreadyShowingTarget)
+        {
+            SideDrawer.Visibility = Visibility.Collapsed;
+            ResetAutoHideTimer();
+            return;
+        }
+
+        SideDrawer.Visibility = Visibility.Visible;
+        SwitchDrawerTab(showPlaylist);
+        ShowChrome(keepVisible: true);
+    }
+
+    private void SwitchDrawerTab(bool showPlaylist)
+    {
+        TracksPanel.Visibility = showPlaylist ? Visibility.Collapsed : Visibility.Visible;
+        PlaylistPanel.Visibility = showPlaylist ? Visibility.Visible : Visibility.Collapsed;
+
+        TabTracksBtn.Background = new SolidColorBrush(showPlaylist ? Colors.Transparent : Windows.UI.Color.FromArgb(40, 255, 255, 255));
+        TabPlaylistBtn.Background = new SolidColorBrush(showPlaylist ? Windows.UI.Color.FromArgb(40, 255, 255, 255) : Colors.Transparent);
+    }
+
+    private void AudioTrackCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isUpdatingTrackCombos) return;
+        if (AudioTrackCombo.SelectedItem is TrackItem track)
+        {
+            _engine.SetAudioTrack(track.Id);
+            ShowOsd("\uE767", $"Audio: {track.DisplayName}");
+        }
+    }
+
+    private void SubtitleTrackCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isUpdatingTrackCombos) return;
+        if (SubtitleTrackCombo.SelectedItem is TrackItem track)
+        {
+            _engine.SetSubtitleTrack(track.Id);
+            ShowOsd("\uED1E", track.Id == 0 ? "Subtitles Off" : $"Subtitle: {track.DisplayName}");
+        }
+    }
+
+    private async void LoadSubtitleButton_Click(object sender, RoutedEventArgs e)
+    {
+        var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.VideosLibrary };
+        foreach (var ext in SubtitleExtensions)
+        {
+            picker.FileTypeFilter.Add(ext);
+        }
+        picker.FileTypeFilter.Add("*");
+        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+
+        var file = await picker.PickSingleFileAsync();
+        if (file != null)
+        {
+            _engine.AddExternalSubtitle(file.Path);
+            ShowOsd("\uED1E", $"Loaded: {file.Name}");
+        }
+    }
+
+    private void SubDelayMinus_Click(object sender, RoutedEventArgs e)
+    {
+        _subDelayTotal = Math.Round(_subDelayTotal - 0.1, 1);
+        _engine.SetSubtitleDelay(-0.1);
+        ShowOsd("\uED1E", $"Subtitle Delay {_subDelayTotal:+0.0;-0.0;0.0}s");
+    }
+
+    private void SubDelayPlus_Click(object sender, RoutedEventArgs e)
+    {
+        _subDelayTotal = Math.Round(_subDelayTotal + 0.1, 1);
+        _engine.SetSubtitleDelay(0.1);
+        ShowOsd("\uED1E", $"Subtitle Delay {_subDelayTotal:+0.0;-0.0;0.0}s");
+    }
+
+    private void ScreenshotButton_Click(object sender, RoutedEventArgs e) => TakeScreenshotAndNotify();
+
+    private void TakeScreenshotAndNotify()
+    {
+        var pictures = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
+        var folder = Path.Combine(pictures, "WinUIMpvPlayer");
+        var file = Path.Combine(folder, $"shot_{DateTime.Now:yyyyMMdd_HHmmss}.png");
+        _engine.TakeScreenshot(file);
+        ShowOsd("\uE722", $"Screenshot saved to Pictures\\WinUIMpvPlayer");
+    }
+
+    private void PlaylistListView_ItemClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is PlaylistEntry entry)
+        {
+            var idx = _playlist.IndexOf(entry);
+            if (idx >= 0)
+            {
+                PlayPlaylistIndex(idx);
+            }
+        }
+    }
+
+    private void ClearPlaylistButton_Click(object sender, RoutedEventArgs e)
+    {
+        _playlist.Clear();
+        _currentPlaylistIndex = -1;
+    }
+
+    private static string FormatTime(double seconds)
+    {
+        if (double.IsNaN(seconds) || double.IsInfinity(seconds) || seconds < 0)
+        {
+            return "00:00";
+        }
+
+        var ts = TimeSpan.FromSeconds(seconds);
+        return ts.TotalHours >= 1
+            ? ts.ToString(@"h\:mm\:ss")
+            : ts.ToString(@"mm\:ss");
+    }
+}

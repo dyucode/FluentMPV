@@ -1,0 +1,593 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+
+namespace WinUIMpvPlayer.Core;
+
+public sealed unsafe class MpvPlayerEngine : IDisposable
+{
+    private nint _mpvHandle;
+    private nint _renderContext;
+    private Thread? _eventThread;
+    private volatile bool _isDisposed;
+    private volatile bool _isInitialized;
+    private readonly object _renderLock = new();
+
+    // Keep delegates pinned for the lifetime of the render context so GC never collects them
+    private MpvNative.MpvOpenGLGetProcAddressDelegate? _getProcAddrDelegate;
+    private MpvNative.MpvRenderUpdateCallbackDelegate? _renderUpdateDelegate;
+
+    public bool IsInitialized => _isInitialized && !_isDisposed;
+    public bool HasRenderContext => _renderContext != nint.Zero;
+    public bool IsPaused { get; private set; } = true;
+    public bool IsMuted { get; private set; }
+    public bool HasMedia { get; private set; }
+    public double Position { get; private set; }
+    public double Duration { get; private set; }
+    public double Volume { get; private set; } = 100;
+    public double Speed { get; private set; } = 1.0;
+    public int VideoWidth { get; private set; }
+    public int VideoHeight { get; private set; }
+    public string MediaTitle { get; private set; } = string.Empty;
+
+    public event Action? RenderFrameRequested;
+    public event Action<bool>? PauseChanged;
+    public event Action<double, double>? TimeChanged;
+    public event Action<double, bool>? VolumeChanged;
+    public event Action<double>? SpeedChanged;
+    public event Action<string>? TitleChanged;
+    public event Action<int, int>? VideoSizeChanged;
+    public event Action<IReadOnlyList<TrackItem>, IReadOnlyList<TrackItem>>? TracksChanged;
+    public event Action<bool>? BufferingChanged;
+    public event Action? FileLoaded;
+    public event Action<bool>? MediaEnded; // bool = natural EOF
+
+    public void Initialize()
+    {
+        if (_isInitialized)
+        {
+            return;
+        }
+
+        _mpvHandle = MpvNative.mpv_create();
+        if (_mpvHandle == nint.Zero)
+        {
+            throw new InvalidOperationException("Failed to create libmpv instance. Ensure libmpv-2.dll is present.");
+        }
+
+        // Core video / rendering configuration tuned for Windows 11 + WinUI 3 SwapChainPanel
+        MpvNative.SetOptionString(_mpvHandle, "vo", "libmpv");
+        MpvNative.SetOptionString(_mpvHandle, "hwdec", "auto-safe");
+        MpvNative.SetOptionString(_mpvHandle, "keep-open", "yes");
+        MpvNative.SetOptionString(_mpvHandle, "osc", "no");
+        MpvNative.SetOptionString(_mpvHandle, "osd-level", "0");
+        MpvNative.SetOptionString(_mpvHandle, "input-default-bindings", "no");
+        MpvNative.SetOptionString(_mpvHandle, "input-vo-keyboard", "no");
+        MpvNative.SetOptionString(_mpvHandle, "hr-seek", "yes");
+        MpvNative.SetOptionString(_mpvHandle, "audio-pitch-correction", "yes");
+        MpvNative.SetOptionString(_mpvHandle, "sub-auto", "fuzzy");
+        MpvNative.SetOptionString(_mpvHandle, "slang", "zh,zh-CN,chi,zho,chs,sc,en");
+        MpvNative.SetOptionString(_mpvHandle, "alang", "zh,zh-CN,chi,zho,jpn,ja,en");
+        MpvNative.SetOptionString(_mpvHandle, "ytdl", "yes");
+        MpvNative.SetOptionString(_mpvHandle, "volume-max", "150");
+
+        var err = MpvNative.mpv_initialize(_mpvHandle);
+        if (err < 0)
+        {
+            MpvNative.mpv_terminate_destroy(_mpvHandle);
+            _mpvHandle = nint.Zero;
+            throw new InvalidOperationException($"mpv_initialize failed: {MpvNative.GetErrorString(err)}");
+        }
+
+        _isInitialized = true;
+
+        // Observe playback properties
+        MpvNative.ObserveProperty(_mpvHandle, 1, "pause", MpvNative.MpvFormat.Flag);
+        MpvNative.ObserveProperty(_mpvHandle, 2, "time-pos", MpvNative.MpvFormat.Double);
+        MpvNative.ObserveProperty(_mpvHandle, 3, "duration", MpvNative.MpvFormat.Double);
+        MpvNative.ObserveProperty(_mpvHandle, 4, "volume", MpvNative.MpvFormat.Double);
+        MpvNative.ObserveProperty(_mpvHandle, 5, "mute", MpvNative.MpvFormat.Flag);
+        MpvNative.ObserveProperty(_mpvHandle, 6, "speed", MpvNative.MpvFormat.Double);
+        MpvNative.ObserveProperty(_mpvHandle, 7, "media-title", MpvNative.MpvFormat.String);
+        MpvNative.ObserveProperty(_mpvHandle, 8, "paused-for-cache", MpvNative.MpvFormat.Flag);
+        MpvNative.ObserveProperty(_mpvHandle, 9, "video-params/w", MpvNative.MpvFormat.Int64);
+        MpvNative.ObserveProperty(_mpvHandle, 10, "video-params/h", MpvNative.MpvFormat.Int64);
+        MpvNative.ObserveProperty(_mpvHandle, 11, "track-list/count", MpvNative.MpvFormat.Int64);
+        MpvNative.ObserveProperty(_mpvHandle, 12, "eof-reached", MpvNative.MpvFormat.Flag);
+
+        _eventThread = new Thread(EventLoop)
+        {
+            Name = "MpvEventLoop",
+            IsBackground = true
+        };
+        _eventThread.Start();
+    }
+
+    /// <summary>
+    /// Must be called on the thread where the OpenGL context is current.
+    /// </summary>
+    public void InitializeRenderContext(Func<string, nint> getProcAddress)
+    {
+        if (!IsInitialized)
+        {
+            throw new InvalidOperationException("Call Initialize() before InitializeRenderContext().");
+        }
+
+        lock (_renderLock)
+        {
+            if (_renderContext != nint.Zero)
+            {
+                return;
+            }
+
+            _getProcAddrDelegate = (_, namePtr) =>
+            {
+                var name = MpvNative.PtrToStringUtf8(namePtr);
+                return string.IsNullOrEmpty(name) ? nint.Zero : getProcAddress(name);
+            };
+
+            var initParams = new MpvNative.MpvOpenGLInitParams
+            {
+                GetProcAddress = Marshal.GetFunctionPointerForDelegate(_getProcAddrDelegate),
+                GetProcAddressCtx = nint.Zero
+            };
+
+            var apiTypePtr = Marshal.StringToCoTaskMemUTF8("opengl");
+            try
+            {
+                var renderParams = stackalloc MpvNative.MpvRenderParam[3];
+                renderParams[0] = new MpvNative.MpvRenderParam
+                {
+                    Type = MpvNative.MpvRenderParamType.ApiType,
+                    Data = apiTypePtr
+                };
+                renderParams[1] = new MpvNative.MpvRenderParam
+                {
+                    Type = MpvNative.MpvRenderParamType.OpenGLInitParams,
+                    Data = (nint)(&initParams)
+                };
+                renderParams[2] = new MpvNative.MpvRenderParam
+                {
+                    Type = MpvNative.MpvRenderParamType.Invalid,
+                    Data = nint.Zero
+                };
+
+                var err = MpvNative.mpv_render_context_create(out _renderContext, _mpvHandle, renderParams);
+                if (err < 0)
+                {
+                    throw new InvalidOperationException($"mpv_render_context_create failed: {MpvNative.GetErrorString(err)}");
+                }
+
+                _renderUpdateDelegate = _ => RenderFrameRequested?.Invoke();
+                MpvNative.mpv_render_context_set_update_callback(
+                    _renderContext,
+                    Marshal.GetFunctionPointerForDelegate(_renderUpdateDelegate),
+                    nint.Zero);
+            }
+            finally
+            {
+                Marshal.FreeCoTaskMem(apiTypePtr);
+            }
+        }
+    }
+
+    public bool ShouldRenderFrame()
+    {
+        if (_renderContext == nint.Zero || _isDisposed)
+        {
+            return false;
+        }
+
+        var flags = MpvNative.mpv_render_context_update(_renderContext);
+        return (flags & (ulong)MpvNative.MpvRenderUpdateFlag.Frame) != 0;
+    }
+
+    /// <summary>
+    /// Renders the current video frame into the active OpenGL framebuffer.
+    /// Must be called on the OpenGL context thread.
+    /// </summary>
+    public void RenderFrame(int fboId, int width, int height)
+    {
+        if (_renderContext == nint.Zero || _isDisposed || width <= 0 || height <= 0)
+        {
+            return;
+        }
+
+        var fbo = new MpvNative.MpvOpenGLFbo
+        {
+            Fbo = fboId,
+            W = width,
+            H = height,
+            InternalFormat = 0
+        };
+
+        // WGL_NV_DX_interop2 already maps GL framebuffer orientation to D3D11 SwapChain top-down
+        int flipY = 0;
+
+        var renderParams = stackalloc MpvNative.MpvRenderParam[3];
+        renderParams[0] = new MpvNative.MpvRenderParam
+        {
+            Type = MpvNative.MpvRenderParamType.OpenGLFbo,
+            Data = (nint)(&fbo)
+        };
+        renderParams[1] = new MpvNative.MpvRenderParam
+        {
+            Type = MpvNative.MpvRenderParamType.FlipY,
+            Data = (nint)(&flipY)
+        };
+        renderParams[2] = new MpvNative.MpvRenderParam
+        {
+            Type = MpvNative.MpvRenderParamType.Invalid,
+            Data = nint.Zero
+        };
+
+        MpvNative.mpv_render_context_render(_renderContext, renderParams);
+    }
+
+    public void ReportSwap()
+    {
+        if (_renderContext != nint.Zero && !_isDisposed)
+        {
+            MpvNative.mpv_render_context_report_swap(_renderContext);
+        }
+    }
+
+    public void FreeRenderContext()
+    {
+        lock (_renderLock)
+        {
+            if (_renderContext != nint.Zero)
+            {
+                MpvNative.mpv_render_context_set_update_callback(_renderContext, nint.Zero, nint.Zero);
+                MpvNative.mpv_render_context_free(_renderContext);
+                _renderContext = nint.Zero;
+            }
+        }
+    }
+
+    // --- Playback Commands ---
+    public void LoadFile(string pathOrUrl)
+    {
+        if (!IsInitialized || string.IsNullOrWhiteSpace(pathOrUrl))
+        {
+            return;
+        }
+
+        HasMedia = true;
+        MpvNative.CommandAsync(_mpvHandle, 0, "loadfile", pathOrUrl, "replace");
+        SetPaused(false);
+    }
+
+    public void SetPaused(bool paused)
+    {
+        if (!IsInitialized) return;
+        int flag = paused ? 1 : 0;
+        SetPropertyFlag("pause", flag);
+    }
+
+    public void TogglePause()
+    {
+        if (!IsInitialized || !HasMedia) return;
+        // If reached EOF with keep-open=yes, restart from beginning on Play
+        if (IsPaused && Duration > 0 && Position >= Duration - 0.3)
+        {
+            SeekAbsolute(0);
+        }
+        SetPaused(!IsPaused);
+    }
+
+    public void SeekAbsolute(double seconds)
+    {
+        if (!IsInitialized || !HasMedia) return;
+        var clamped = Math.Clamp(seconds, 0, Math.Max(0, Duration));
+        MpvNative.CommandAsync(_mpvHandle, 0, "seek", clamped.ToString("F3", CultureInfo.InvariantCulture), "absolute");
+    }
+
+    public void SeekRelative(double deltaSeconds)
+    {
+        if (!IsInitialized || !HasMedia) return;
+        MpvNative.CommandAsync(_mpvHandle, 0, "seek", deltaSeconds.ToString("F3", CultureInfo.InvariantCulture), "relative");
+    }
+
+    public void SetVolume(double volume)
+    {
+        if (!IsInitialized) return;
+        var clamped = Math.Clamp(volume, 0, 150);
+        SetPropertyDouble("volume", clamped);
+        if (clamped > 0 && IsMuted)
+        {
+            SetMuted(false);
+        }
+    }
+
+    public void SetMuted(bool muted)
+    {
+        if (!IsInitialized) return;
+        SetPropertyFlag("mute", muted ? 1 : 0);
+    }
+
+    public void ToggleMute() => SetMuted(!IsMuted);
+
+    public void SetSpeed(double speed)
+    {
+        if (!IsInitialized) return;
+        var clamped = Math.Clamp(speed, 0.25, 4.0);
+        SetPropertyDouble("speed", clamped);
+    }
+
+    public void FrameStep()
+    {
+        if (!IsInitialized || !HasMedia) return;
+        MpvNative.CommandAsync(_mpvHandle, 0, "frame-step");
+    }
+
+    public void FrameBackStep()
+    {
+        if (!IsInitialized || !HasMedia) return;
+        MpvNative.CommandAsync(_mpvHandle, 0, "frame-back-step");
+    }
+
+    public void SetAudioTrack(int trackId)
+    {
+        if (!IsInitialized) return;
+        MpvNative.SetPropertyString(_mpvHandle, "aid", trackId <= 0 ? "no" : trackId.ToString(CultureInfo.InvariantCulture));
+        RefreshTracks();
+    }
+
+    public void SetSubtitleTrack(int trackId)
+    {
+        if (!IsInitialized) return;
+        MpvNative.SetPropertyString(_mpvHandle, "sid", trackId <= 0 ? "no" : trackId.ToString(CultureInfo.InvariantCulture));
+        RefreshTracks();
+    }
+
+    public void AddExternalSubtitle(string subtitlePath)
+    {
+        if (!IsInitialized || !HasMedia || string.IsNullOrWhiteSpace(subtitlePath)) return;
+        MpvNative.CommandAsync(_mpvHandle, 0, "sub-add", subtitlePath, "select");
+    }
+
+    public void SetSubtitleDelay(double deltaSeconds)
+    {
+        if (!IsInitialized || !HasMedia) return;
+        MpvNative.CommandAsync(_mpvHandle, 0, "add", "sub-delay", deltaSeconds.ToString("F3", CultureInfo.InvariantCulture));
+    }
+
+    public void TakeScreenshot(string destinationFilePath)
+    {
+        if (!IsInitialized || !HasMedia) return;
+        var dir = Path.GetDirectoryName(destinationFilePath);
+        if (!string.IsNullOrEmpty(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+        MpvNative.CommandAsync(_mpvHandle, 0, "screenshot-to-file", destinationFilePath, "subtitles");
+    }
+
+    public void RefreshTracks()
+    {
+        if (!IsInitialized) return;
+
+        var json = MpvNative.GetPropertyString(_mpvHandle, "track-list");
+        var audioTracks = new List<TrackItem>();
+        var subTracks = new List<TrackItem>
+        {
+            new TrackItem { Id = 0, Type = "sub", Title = "Off (No Subtitle)", IsSelected = true }
+        };
+
+        if (!string.IsNullOrWhiteSpace(json))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(json);
+                bool anySubSelected = false;
+
+                foreach (var el in doc.RootElement.EnumerateArray())
+                {
+                    var type = el.TryGetProperty("type", out var t) ? t.GetString() ?? "" : "";
+                    if (type is not ("audio" or "sub"))
+                    {
+                        continue;
+                    }
+
+                    var id = el.TryGetProperty("id", out var idProp) ? idProp.GetInt32() : 0;
+                    var title = el.TryGetProperty("title", out var titleProp) ? titleProp.GetString() : null;
+                    var lang = el.TryGetProperty("lang", out var langProp) ? langProp.GetString() : null;
+                    var codec = el.TryGetProperty("codec", out var codecProp) ? codecProp.GetString() : null;
+                    var selected = el.TryGetProperty("selected", out var selProp) && selProp.GetBoolean();
+                    var external = el.TryGetProperty("external", out var extProp) && extProp.GetBoolean();
+
+                    var item = new TrackItem
+                    {
+                        Id = id,
+                        Type = type,
+                        Title = title,
+                        Lang = lang,
+                        Codec = codec,
+                        IsSelected = selected,
+                        IsExternal = external
+                    };
+
+                    if (type == "audio")
+                    {
+                        audioTracks.Add(item);
+                    }
+                    else
+                    {
+                        if (selected) anySubSelected = true;
+                        subTracks.Add(item);
+                    }
+                }
+
+                if (anySubSelected)
+                {
+                    subTracks[0] = new TrackItem { Id = 0, Type = "sub", Title = "Off (No Subtitle)", IsSelected = false };
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Failed to parse track-list JSON: {ex.Message}");
+            }
+        }
+
+        TracksChanged?.Invoke(audioTracks, subTracks);
+    }
+
+    private void SetPropertyFlag(string name, int value)
+    {
+        var n = MpvNative.ToUtf8Bytes(name);
+        fixed (byte* np = n)
+        {
+            MpvNative.mpv_set_property(_mpvHandle, np, MpvNative.MpvFormat.Flag, &value);
+        }
+    }
+
+    private void SetPropertyDouble(string name, double value)
+    {
+        var n = MpvNative.ToUtf8Bytes(name);
+        fixed (byte* np = n)
+        {
+            MpvNative.mpv_set_property(_mpvHandle, np, MpvNative.MpvFormat.Double, &value);
+        }
+    }
+
+    private void EventLoop()
+    {
+        while (!_isDisposed && _mpvHandle != nint.Zero)
+        {
+            var eventPtr = MpvNative.mpv_wait_event(_mpvHandle, 0.25);
+            if (eventPtr == nint.Zero)
+            {
+                continue;
+            }
+
+            var ev = Marshal.PtrToStructure<MpvNative.MpvEvent>(eventPtr);
+            switch (ev.EventId)
+            {
+                case MpvNative.MpvEventId.None:
+                    break;
+
+                case MpvNative.MpvEventId.Shutdown:
+                    return;
+
+                case MpvNative.MpvEventId.FileLoaded:
+                    HasMedia = true;
+                    RefreshTracks();
+                    FileLoaded?.Invoke();
+                    break;
+
+                case MpvNative.MpvEventId.EndFile:
+                    if (ev.Data != nint.Zero)
+                    {
+                        var endData = Marshal.PtrToStructure<MpvNative.MpvEventEndFile>(ev.Data);
+                        if (endData.Reason == MpvNative.MpvEndFileReason.Eof)
+                        {
+                            MediaEnded?.Invoke(true);
+                        }
+                    }
+                    break;
+
+                case MpvNative.MpvEventId.PropertyChange:
+                    if (ev.Data != nint.Zero)
+                    {
+                        HandlePropertyChange(Marshal.PtrToStructure<MpvNative.MpvEventProperty>(ev.Data));
+                    }
+                    break;
+            }
+        }
+    }
+
+    private void HandlePropertyChange(MpvNative.MpvEventProperty prop)
+    {
+        var name = MpvNative.PtrToStringUtf8(prop.Name);
+        if (string.IsNullOrEmpty(name) || prop.Data == nint.Zero)
+        {
+            return;
+        }
+
+        switch (name)
+        {
+            case "pause" when prop.Format == MpvNative.MpvFormat.Flag:
+                IsPaused = Marshal.ReadInt32(prop.Data) != 0;
+                PauseChanged?.Invoke(IsPaused);
+                break;
+
+            case "time-pos" when prop.Format == MpvNative.MpvFormat.Double:
+                Position = *(double*)prop.Data;
+                TimeChanged?.Invoke(Position, Duration);
+                break;
+
+            case "duration" when prop.Format == MpvNative.MpvFormat.Double:
+                Duration = *(double*)prop.Data;
+                TimeChanged?.Invoke(Position, Duration);
+                break;
+
+            case "volume" when prop.Format == MpvNative.MpvFormat.Double:
+                Volume = *(double*)prop.Data;
+                VolumeChanged?.Invoke(Volume, IsMuted);
+                break;
+
+            case "mute" when prop.Format == MpvNative.MpvFormat.Flag:
+                IsMuted = Marshal.ReadInt32(prop.Data) != 0;
+                VolumeChanged?.Invoke(Volume, IsMuted);
+                break;
+
+            case "speed" when prop.Format == MpvNative.MpvFormat.Double:
+                Speed = *(double*)prop.Data;
+                SpeedChanged?.Invoke(Speed);
+                break;
+
+            case "media-title" when prop.Format == MpvNative.MpvFormat.String:
+                var strPtr = Marshal.ReadIntPtr(prop.Data);
+                MediaTitle = MpvNative.PtrToStringUtf8(strPtr) ?? string.Empty;
+                TitleChanged?.Invoke(MediaTitle);
+                break;
+
+            case "paused-for-cache" when prop.Format == MpvNative.MpvFormat.Flag:
+                BufferingChanged?.Invoke(Marshal.ReadInt32(prop.Data) != 0);
+                break;
+
+            case "video-params/w" when prop.Format == MpvNative.MpvFormat.Int64:
+                VideoWidth = (int)Marshal.ReadInt64(prop.Data);
+                VideoSizeChanged?.Invoke(VideoWidth, VideoHeight);
+                break;
+
+            case "video-params/h" when prop.Format == MpvNative.MpvFormat.Int64:
+                VideoHeight = (int)Marshal.ReadInt64(prop.Data);
+                VideoSizeChanged?.Invoke(VideoWidth, VideoHeight);
+                break;
+
+            case "track-list/count":
+                RefreshTracks();
+                break;
+
+            case "eof-reached" when prop.Format == MpvNative.MpvFormat.Flag:
+                var eof = Marshal.ReadInt32(prop.Data) != 0;
+                if (eof)
+                {
+                    MediaEnded?.Invoke(true);
+                }
+                break;
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        _isDisposed = true;
+        FreeRenderContext();
+
+        if (_mpvHandle != nint.Zero)
+        {
+            MpvNative.mpv_wakeup(_mpvHandle);
+            _eventThread?.Join(500);
+            MpvNative.mpv_terminate_destroy(_mpvHandle);
+            _mpvHandle = nint.Zero;
+        }
+    }
+}
