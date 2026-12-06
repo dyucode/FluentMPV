@@ -31,12 +31,54 @@ internal static class SystemIntegration
     [DllImport("user32.dll")]
     private static extern bool ShowWindow(nint hWnd, int nCmdShow);
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PointStruct
+    {
+        public int X;
+        public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RectStruct
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
     [DllImport("user32.dll")]
     private static extern bool IsIconic(nint hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out PointStruct lpPoint);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(nint hWnd, out RectStruct lpRect);
 
     private const int SwRestore = 9;
     private static bool _isCursorHidden;
     private static bool _isPreventingSleep;
+
+    public static bool TryGetCursorPosition(nint hwnd, out int x, out int y, out bool isInsideWindow)
+    {
+        x = 0;
+        y = 0;
+        isInsideWindow = false;
+        if (hwnd == nint.Zero || !GetCursorPos(out var pt))
+        {
+            return false;
+        }
+
+        x = pt.X;
+        y = pt.Y;
+        if (GetWindowRect(hwnd, out var rect))
+        {
+            isInsideWindow = pt.X >= rect.Left && pt.X <= rect.Right &&
+                             pt.Y >= rect.Top && pt.Y <= rect.Bottom;
+        }
+        return true;
+    }
 
     /// <summary>
     /// Must be called on the UI thread. Prevents monitor power-off & lock screen while playing.

@@ -33,8 +33,11 @@ public sealed partial class MainWindow : Window
 
     private readonly MpvPlayerEngine _engine = new();
     private readonly WatchHistoryStore _history = new();
+    private readonly PlaybackSeekController _seekController = new();
+    private readonly OscVisibilityController _oscController = new();
     private readonly ObservableCollection<PlaylistEntry> _playlist = new();
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _autoHideTimer;
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _cursorWakeTimer;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _osdTimer;
 
     private AppWindow? _appWindow;
@@ -51,11 +54,9 @@ public sealed partial class MainWindow : Window
     private bool _isUpdatingVolumeSlider;
     private bool _isUpdatingTrackCombos;
     private bool _isUpdatingVideoControls;
-    private bool _isPointerOverControls;
     private bool _isFullscreen;
     private bool _isPipMode;
     private bool _isAlwaysOnTop;
-    private bool _isSeekDragging;
     private double _subDelayTotal;
     private readonly string[] _initialFiles;
 
@@ -71,6 +72,13 @@ public sealed partial class MainWindow : Window
         _autoHideTimer.IsRepeating = false;
         _autoHideTimer.Tick += (_, _) => HideChromeIfIdle();
 
+        // Lightweight 120ms Win32 cursor wake fallback (only active while OSC is hidden during playback)
+        // Guarantees the floating OSC ALWAYS comes back on mouse movement even if SwapChainPanel swallows PointerMoved.
+        _cursorWakeTimer = DispatcherQueue.CreateTimer();
+        _cursorWakeTimer.Interval = TimeSpan.FromMilliseconds(120);
+        _cursorWakeTimer.IsRepeating = true;
+        _cursorWakeTimer.Tick += (_, _) => PollCursorForOscWake();
+
         _osdTimer = DispatcherQueue.CreateTimer();
         _osdTimer.Interval = TimeSpan.FromSeconds(1.25);
         _osdTimer.IsRepeating = false;
@@ -79,8 +87,10 @@ public sealed partial class MainWindow : Window
         PlaylistListView.ItemsSource = _playlist;
 
         // Track SeekSlider pointer press/release for smooth scrubbing
-        SeekSlider.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => _isSeekDragging = true), true);
+        SeekSlider.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => _seekController.BeginDrag()), true);
         SeekSlider.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, _) => FinishSeekDrag()), true);
+        // Catch even handled pointer moves anywhere in the window so OSC reliably wakes up
+        RootGrid.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler(RootGrid_PointerMoved), true);
 
         InitializeEngine();
         Activated += MainWindow_Activated;
@@ -216,14 +226,22 @@ public sealed partial class MainWindow : Window
 
     private void MainWindow_Activated(object sender, WindowActivatedEventArgs args)
     {
-        if (args.WindowActivationState == WindowActivationState.Deactivated)
+        bool active = args.WindowActivationState != WindowActivationState.Deactivated;
+        _oscController.SetWindowActive(active);
+        if (!active)
         {
+            _cursorWakeTimer.Stop();
             SystemIntegration.SetCursorHidden(false);
+        }
+        else if (_engine.HasMedia && !_oscController.IsChromeVisible)
+        {
+            ShowChrome();
         }
     }
 
     private void MainWindow_Closed(object sender, WindowEventArgs args)
     {
+        _cursorWakeTimer.Stop();
         SystemIntegration.SetCursorHidden(false);
         SystemIntegration.SetKeepDisplayAwake(false);
         SaveCurrentHistory(force: true);
@@ -284,16 +302,24 @@ public sealed partial class MainWindow : Window
     {
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (!_isSeekDragging && duration > 0)
+            var now = DateTimeOffset.UtcNow;
+            if (duration > 0 && _seekController.ShouldAcceptEnginePosition(position, now))
             {
                 _isUpdatingSeekSlider = true;
                 SeekSlider.Maximum = duration;
                 SeekSlider.Value = Math.Clamp(position, 0, duration);
                 _isUpdatingSeekSlider = false;
+                CurrentTimeText.Text = FormatTime(position);
+            }
+            else if (!_seekController.IsDragging && _seekController.PendingTargetSeconds is double pending)
+            {
+                CurrentTimeText.Text = FormatTime(pending);
             }
 
-            CurrentTimeText.Text = FormatTime(position);
-            DurationText.Text = FormatTime(duration);
+            if (duration > 0)
+            {
+                DurationText.Text = FormatTime(duration);
+            }
             SaveCurrentHistory(force: false);
         });
     }
@@ -340,7 +366,7 @@ public sealed partial class MainWindow : Window
                 var tier = height >= 2100 ? "4K · " : height >= 1060 ? "1080p · " : height >= 700 ? "720p · " : "";
                 ResolutionText.Text = $"{tier}{width}×{height}";
                 ResolutionBadge.Visibility = Visibility.Visible;
-                EngineInfoText.Text = $"libmpv · {width}×{height} · Hardware Decode (auto-safe)";
+                EngineInfoText.Text = $"libmpv · {width}×{height} · Hardware Decode (auto-copy)";
             }
             else
             {
@@ -515,6 +541,7 @@ public sealed partial class MainWindow : Window
         var entry = _playlist[index];
         _currentMediaPath = entry.PathOrUrl;
         _pendingResumeSeconds = _history.GetResumePosition(entry.PathOrUrl);
+        _seekController.Reset();
 
         TitleText.Text = entry.DisplayName;
         WelcomeOverlay.Visibility = Visibility.Collapsed;
@@ -552,7 +579,10 @@ public sealed partial class MainWindow : Window
     // --- Chrome Auto-Hide & OSD ---
     private void ShowChrome(bool keepVisible = false)
     {
+        bool shouldAutoHide = _oscController.Show(_engine.HasMedia, _engine.IsPaused, keepVisible);
+        _cursorWakeTimer.Stop();
         SystemIntegration.SetCursorHidden(false);
+
         TopChrome.Opacity = 1;
         if (_engine.HasMedia)
         {
@@ -560,19 +590,20 @@ public sealed partial class MainWindow : Window
             FloatingOsc.IsHitTestVisible = true;
         }
 
-        if (keepVisible || _isPointerOverControls || SideDrawer.Visibility == Visibility.Visible || _engine.IsPaused)
+        if (shouldAutoHide)
         {
             _autoHideTimer.Stop();
+            _autoHideTimer.Start();
         }
         else
         {
-            ResetAutoHideTimer();
+            _autoHideTimer.Stop();
         }
     }
 
     private void ResetAutoHideTimer()
     {
-        if (!_engine.HasMedia || _engine.IsPaused || _isPointerOverControls || SideDrawer.Visibility == Visibility.Visible)
+        if (!_oscController.CanAutoHide(_engine.HasMedia, _engine.IsPaused))
         {
             _autoHideTimer.Stop();
             return;
@@ -584,7 +615,7 @@ public sealed partial class MainWindow : Window
 
     private void HideChromeIfIdle()
     {
-        if (!_engine.HasMedia || _engine.IsPaused || _isPointerOverControls || SideDrawer.Visibility == Visibility.Visible)
+        if (!_oscController.TryHideOnIdle(_engine.HasMedia, _engine.IsPaused))
         {
             return;
         }
@@ -593,6 +624,30 @@ public sealed partial class MainWindow : Window
         FloatingOsc.Opacity = 0;
         FloatingOsc.IsHitTestVisible = false;
         SystemIntegration.SetCursorHidden(true);
+
+        // Seed current cursor coordinates and start lightweight wake poll
+        if (SystemIntegration.TryGetCursorPosition(_hwnd, out int cx, out int cy, out bool inside))
+        {
+            _oscController.OnCursorPositionSample(cx, cy, inside, _engine.HasMedia, _engine.IsPaused);
+        }
+        _cursorWakeTimer.Start();
+    }
+
+    private void PollCursorForOscWake()
+    {
+        if (_oscController.IsChromeVisible || !_engine.HasMedia)
+        {
+            _cursorWakeTimer.Stop();
+            return;
+        }
+
+        if (SystemIntegration.TryGetCursorPosition(_hwnd, out int cx, out int cy, out bool inside))
+        {
+            if (_oscController.OnCursorPositionSample(cx, cy, inside, _engine.HasMedia, _engine.IsPaused))
+            {
+                ShowChrome();
+            }
+        }
     }
 
     private void ShowOsd(string glyph, string text)
@@ -607,13 +662,28 @@ public sealed partial class MainWindow : Window
     // --- Pointer & Keyboard Interaction ---
     private void RootGrid_PointerMoved(object sender, PointerRoutedEventArgs e)
     {
-        ShowChrome();
+        if (SystemIntegration.TryGetCursorPosition(_hwnd, out int cx, out int cy, out bool inside))
+        {
+            if (!_oscController.IsChromeVisible)
+            {
+                ShowChrome();
+                return;
+            }
+            if (_oscController.OnCursorPositionSample(cx, cy, inside, _engine.HasMedia, _engine.IsPaused))
+            {
+                ShowChrome();
+            }
+        }
+        else
+        {
+            ShowChrome();
+        }
     }
 
     private void RootGrid_PointerExited(object sender, PointerRoutedEventArgs e)
     {
         SystemIntegration.SetCursorHidden(false);
-        if (_engine.HasMedia && !_engine.IsPaused && SideDrawer.Visibility == Visibility.Collapsed)
+        if (_oscController.CanAutoHide(_engine.HasMedia, _engine.IsPaused))
         {
             _autoHideTimer.Stop();
             _autoHideTimer.Start();
@@ -622,19 +692,21 @@ public sealed partial class MainWindow : Window
 
     private void Osc_PointerEntered(object sender, PointerRoutedEventArgs e)
     {
-        _isPointerOverControls = true;
+        _oscController.SetPointerOverControls(true, _engine.HasMedia, _engine.IsPaused);
         ShowChrome(keepVisible: true);
     }
 
     private void Osc_PointerExited(object sender, PointerRoutedEventArgs e)
     {
-        _isPointerOverControls = false;
-        ResetAutoHideTimer();
+        if (_oscController.SetPointerOverControls(false, _engine.HasMedia, _engine.IsPaused))
+        {
+            ResetAutoHideTimer();
+        }
     }
 
     private void RootGrid_PointerWheelChanged(object sender, PointerRoutedEventArgs e)
     {
-        if (SideDrawer.Visibility == Visibility.Visible && _isPointerOverControls)
+        if (_oscController.IsDrawerOpen && _oscController.IsPointerOverControls)
         {
             return;
         }
@@ -650,9 +722,11 @@ public sealed partial class MainWindow : Window
     private void VideoSurface_Tapped(object sender, TappedRoutedEventArgs e)
     {
         RootGrid.Focus(FocusState.Programmatic);
+        ShowChrome();
         if (SideDrawer.Visibility == Visibility.Visible)
         {
             SideDrawer.Visibility = Visibility.Collapsed;
+            _oscController.SetDrawerOpen(false, _engine.HasMedia, _engine.IsPaused);
             ResetAutoHideTimer();
         }
     }
@@ -701,7 +775,7 @@ public sealed partial class MainWindow : Window
                 if (_engine.HasMedia)
                 {
                     var sec = shift ? -30 : -5;
-                    _engine.SeekRelative(sec);
+                    PerformRelativeSeek(sec);
                     ShowOsd("\uED3C", $"{sec}s");
                     e.Handled = true;
                 }
@@ -711,7 +785,7 @@ public sealed partial class MainWindow : Window
                 if (_engine.HasMedia)
                 {
                     var sec = shift ? 30 : 5;
-                    _engine.SeekRelative(sec);
+                    PerformRelativeSeek(sec);
                     ShowOsd("\uED3D", $"+{sec}s");
                     e.Handled = true;
                 }
@@ -756,6 +830,7 @@ public sealed partial class MainWindow : Window
                 if (SideDrawer.Visibility == Visibility.Visible)
                 {
                     SideDrawer.Visibility = Visibility.Collapsed;
+                    _oscController.SetDrawerOpen(false, _engine.HasMedia, _engine.IsPaused);
                     ResetAutoHideTimer();
                 }
                 else if (_isFullscreen)
@@ -883,9 +958,24 @@ public sealed partial class MainWindow : Window
     }
 
     private void PlayPauseButton_Click(object sender, RoutedEventArgs e) => _engine.TogglePause();
-    private void SeekBackButton_Click(object sender, RoutedEventArgs e) { _engine.SeekRelative(-10); ShowOsd("\uED3C", "-10s"); }
-    private void SeekForwardButton_Click(object sender, RoutedEventArgs e) { _engine.SeekRelative(30); ShowOsd("\uED3D", "+30s"); }
+    private void SeekBackButton_Click(object sender, RoutedEventArgs e) { PerformRelativeSeek(-10); ShowOsd("\uED3C", "-10s"); }
+    private void SeekForwardButton_Click(object sender, RoutedEventArgs e) { PerformRelativeSeek(30); ShowOsd("\uED3D", "+30s"); }
     private void MuteButton_Click(object sender, RoutedEventArgs e) => _engine.ToggleMute();
+
+    private void PerformRelativeSeek(double deltaSeconds)
+    {
+        if (!_engine.HasMedia) return;
+        var target = _seekController.RegisterRelativeSeek(_engine.Position, deltaSeconds, _engine.Duration, DateTimeOffset.UtcNow);
+        if (_engine.Duration > 0)
+        {
+            _isUpdatingSeekSlider = true;
+            SeekSlider.Maximum = _engine.Duration;
+            SeekSlider.Value = target;
+            _isUpdatingSeekSlider = false;
+            CurrentTimeText.Text = FormatTime(target);
+        }
+        _engine.SeekAbsolute(target, exact: false);
+    }
 
     private void PrevItemButton_Click(object sender, RoutedEventArgs e)
     {
@@ -910,14 +1000,16 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (_isSeekDragging)
+        if (_seekController.IsDragging)
         {
             CurrentTimeText.Text = FormatTime(e.NewValue);
         }
-        else if (Math.Abs(e.NewValue - _engine.Position) > 0.6)
+        else if (_seekController.ShouldTriggerTrackClickSeek(e.NewValue, _engine.Position, DateTimeOffset.UtcNow))
         {
             // Direct click on timeline track
-            _engine.SeekAbsolute(e.NewValue);
+            var target = _seekController.RegisterAbsoluteSeek(e.NewValue, _engine.Duration, DateTimeOffset.UtcNow);
+            CurrentTimeText.Text = FormatTime(target);
+            _engine.SeekAbsolute(target, exact: true);
         }
     }
 
@@ -925,9 +1017,12 @@ public sealed partial class MainWindow : Window
 
     private void FinishSeekDrag()
     {
-        if (!_isSeekDragging) return;
-        _isSeekDragging = false;
-        _engine.SeekAbsolute(SeekSlider.Value);
+        var target = _seekController.EndDrag(SeekSlider.Value, _engine.Duration, DateTimeOffset.UtcNow);
+        if (target.HasValue)
+        {
+            CurrentTimeText.Text = FormatTime(target.Value);
+            _engine.SeekAbsolute(target.Value, exact: true);
+        }
     }
 
     private void VolumeSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
@@ -1005,7 +1100,7 @@ public sealed partial class MainWindow : Window
     // --- Context Menu ---
     private void VideoContextMenu_Opening(object sender, object e)
     {
-        SystemIntegration.SetCursorHidden(false);
+        _oscController.SetContextMenuOpen(true, _engine.HasMedia, _engine.IsPaused);
         ShowChrome(keepVisible: true);
 
         CtxPlayPauseItem.Text = _engine.IsPaused ? "Play (Space)" : "Pause (Space)";
@@ -1066,6 +1161,14 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void VideoContextMenu_Closed(object sender, object e)
+    {
+        if (_oscController.SetContextMenuOpen(false, _engine.HasMedia, _engine.IsPaused))
+        {
+            ResetAutoHideTimer();
+        }
+    }
+
     private void CtxPreset_Click(object sender, RoutedEventArgs e)
     {
         if (sender is MenuFlyoutItem mi && int.TryParse(mi.Tag?.ToString(), out int idx) && idx >= 0 && idx < PresetCombo.Items.Count)
@@ -1091,6 +1194,7 @@ public sealed partial class MainWindow : Window
     private void CloseDrawerButton_Click(object sender, RoutedEventArgs e)
     {
         SideDrawer.Visibility = Visibility.Collapsed;
+        _oscController.SetDrawerOpen(false, _engine.HasMedia, _engine.IsPaused);
         ResetAutoHideTimer();
     }
 
@@ -1104,11 +1208,13 @@ public sealed partial class MainWindow : Window
         if (alreadyShowingTarget)
         {
             SideDrawer.Visibility = Visibility.Collapsed;
+            _oscController.SetDrawerOpen(false, _engine.HasMedia, _engine.IsPaused);
             ResetAutoHideTimer();
             return;
         }
 
         SideDrawer.Visibility = Visibility.Visible;
+        _oscController.SetDrawerOpen(true, _engine.HasMedia, _engine.IsPaused);
         SwitchDrawerTab(tabIndex);
         ShowChrome(keepVisible: true);
     }

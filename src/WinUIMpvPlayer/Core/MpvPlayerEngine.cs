@@ -12,6 +12,7 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
     private Thread? _eventThread;
     private volatile bool _isDisposed;
     private volatile bool _isInitialized;
+    private volatile bool _eofSignaledForCurrentFile;
     private readonly object _renderLock = new();
 
     // Keep delegates pinned for the lifetime of the render context so GC never collects them
@@ -57,8 +58,11 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
         }
 
         // Core video / rendering configuration tuned for Windows 11 + WinUI 3 SwapChainPanel
+        // Use auto-copy (d3d11va-copy / nvdec-copy) with vo=libmpv + WGL_NV_DX_interop2 to keep full GPU
+        // hardware decoding while preventing double-interop driver crashes when switching codecs/videos.
         MpvNative.SetOptionString(_mpvHandle, "vo", "libmpv");
-        MpvNative.SetOptionString(_mpvHandle, "hwdec", "auto-safe");
+        MpvNative.SetOptionString(_mpvHandle, "hwdec", "auto-copy");
+        MpvNative.SetOptionString(_mpvHandle, "hwdec-codecs", "all");
         MpvNative.SetOptionString(_mpvHandle, "keep-open", "yes");
         MpvNative.SetOptionString(_mpvHandle, "osc", "no");
         MpvNative.SetOptionString(_mpvHandle, "osd-level", "0");
@@ -262,6 +266,9 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
             return;
         }
 
+        _eofSignaledForCurrentFile = false;
+        Position = 0;
+        Duration = 0;
         HasMedia = true;
         MpvNative.CommandAsync(_mpvHandle, 0, "loadfile", pathOrUrl, "replace");
         SetPaused(false);
@@ -285,17 +292,21 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
         SetPaused(!IsPaused);
     }
 
-    public void SeekAbsolute(double seconds)
+    public void SeekAbsolute(double seconds, bool exact = true)
     {
-        if (!IsInitialized || !HasMedia) return;
-        var clamped = Math.Clamp(seconds, 0, Math.Max(0, Duration));
-        MpvNative.CommandAsync(_mpvHandle, 0, "seek", clamped.ToString("F3", CultureInfo.InvariantCulture), "absolute");
+        if (!IsInitialized || !HasMedia || double.IsNaN(seconds) || double.IsInfinity(seconds)) return;
+        var maxPos = Duration > 1.0 ? Duration - 0.35 : Math.Max(0, Duration);
+        var clamped = Math.Clamp(seconds, 0, maxPos);
+        _eofSignaledForCurrentFile = false;
+        var mode = exact ? "absolute+exact" : "absolute+keyframes";
+        MpvNative.CommandAsync(_mpvHandle, 0, "seek", clamped.ToString("F3", CultureInfo.InvariantCulture), mode);
     }
 
     public void SeekRelative(double deltaSeconds)
     {
-        if (!IsInitialized || !HasMedia) return;
-        MpvNative.CommandAsync(_mpvHandle, 0, "seek", deltaSeconds.ToString("F3", CultureInfo.InvariantCulture), "relative");
+        if (!IsInitialized || !HasMedia || double.IsNaN(deltaSeconds) || double.IsInfinity(deltaSeconds)) return;
+        _eofSignaledForCurrentFile = false;
+        MpvNative.CommandAsync(_mpvHandle, 0, "seek", deltaSeconds.ToString("F3", CultureInfo.InvariantCulture), "relative+keyframes");
     }
 
     public void SetVolume(double volume)
@@ -554,44 +565,53 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
     {
         while (!_isDisposed && _mpvHandle != nint.Zero)
         {
-            var eventPtr = MpvNative.mpv_wait_event(_mpvHandle, 0.25);
-            if (eventPtr == nint.Zero)
+            try
             {
-                continue;
-            }
+                var eventPtr = MpvNative.mpv_wait_event(_mpvHandle, 0.25);
+                if (eventPtr == nint.Zero)
+                {
+                    continue;
+                }
 
-            var ev = Marshal.PtrToStructure<MpvNative.MpvEvent>(eventPtr);
-            switch (ev.EventId)
-            {
-                case MpvNative.MpvEventId.None:
-                    break;
+                var ev = Marshal.PtrToStructure<MpvNative.MpvEvent>(eventPtr);
+                switch (ev.EventId)
+                {
+                    case MpvNative.MpvEventId.None:
+                        break;
 
-                case MpvNative.MpvEventId.Shutdown:
-                    return;
+                    case MpvNative.MpvEventId.Shutdown:
+                        return;
 
-                case MpvNative.MpvEventId.FileLoaded:
-                    HasMedia = true;
-                    RefreshTracks();
-                    FileLoaded?.Invoke();
-                    break;
+                    case MpvNative.MpvEventId.FileLoaded:
+                        _eofSignaledForCurrentFile = false;
+                        HasMedia = true;
+                        RefreshTracks();
+                        FileLoaded?.Invoke();
+                        break;
 
-                case MpvNative.MpvEventId.EndFile:
-                    if (ev.Data != nint.Zero)
-                    {
-                        var endData = Marshal.PtrToStructure<MpvNative.MpvEventEndFile>(ev.Data);
-                        if (endData.Reason == MpvNative.MpvEndFileReason.Eof)
+                    case MpvNative.MpvEventId.EndFile:
+                        if (ev.Data != nint.Zero)
                         {
-                            MediaEnded?.Invoke(true);
+                            var endData = Marshal.PtrToStructure<MpvNative.MpvEventEndFile>(ev.Data);
+                            if (endData.Reason == MpvNative.MpvEndFileReason.Eof && !_eofSignaledForCurrentFile)
+                            {
+                                _eofSignaledForCurrentFile = true;
+                                MediaEnded?.Invoke(true);
+                            }
                         }
-                    }
-                    break;
+                        break;
 
-                case MpvNative.MpvEventId.PropertyChange:
-                    if (ev.Data != nint.Zero)
-                    {
-                        HandlePropertyChange(Marshal.PtrToStructure<MpvNative.MpvEventProperty>(ev.Data));
-                    }
-                    break;
+                    case MpvNative.MpvEventId.PropertyChange:
+                        if (ev.Data != nint.Zero)
+                        {
+                            HandlePropertyChange(Marshal.PtrToStructure<MpvNative.MpvEventProperty>(ev.Data));
+                        }
+                        break;
+                }
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Error("MpvEventLoop caught non-fatal exception", ex);
             }
         }
     }
@@ -612,13 +632,21 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
                 break;
 
             case "time-pos" when prop.Format == MpvNative.MpvFormat.Double:
-                Position = *(double*)prop.Data;
-                TimeChanged?.Invoke(Position, Duration);
+                var pos = *(double*)prop.Data;
+                if (!double.IsNaN(pos) && !double.IsInfinity(pos) && pos >= 0)
+                {
+                    Position = pos;
+                    TimeChanged?.Invoke(Position, Duration);
+                }
                 break;
 
             case "duration" when prop.Format == MpvNative.MpvFormat.Double:
-                Duration = *(double*)prop.Data;
-                TimeChanged?.Invoke(Position, Duration);
+                var dur = *(double*)prop.Data;
+                if (!double.IsNaN(dur) && !double.IsInfinity(dur) && dur >= 0)
+                {
+                    Duration = dur;
+                    TimeChanged?.Invoke(Position, Duration);
+                }
                 break;
 
             case "volume" when prop.Format == MpvNative.MpvFormat.Double:
@@ -662,8 +690,9 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
 
             case "eof-reached" when prop.Format == MpvNative.MpvFormat.Flag:
                 var eof = Marshal.ReadInt32(prop.Data) != 0;
-                if (eof)
+                if (eof && !_eofSignaledForCurrentFile)
                 {
+                    _eofSignaledForCurrentFile = true;
                     MediaEnded?.Invoke(true);
                 }
                 break;

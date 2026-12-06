@@ -15,6 +15,17 @@ public partial class App : Application
         UnhandledException += (_, e) =>
         {
             AppLogger.Error("Unhandled UI exception", e.Exception);
+            // Keep player alive on recoverable WinUI layout/flyout hiccups
+            e.Handled = true;
+        };
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            AppLogger.Error("AppDomain unhandled exception", e.ExceptionObject as Exception);
+        };
+        TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
+            AppLogger.Error("Unobserved task exception", e.Exception);
+            e.SetObserved();
         };
     }
 

@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows10.0.22621.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+  <!-- Compile core non-UI source files directly so tests run fast without WinUI XAML activation -->
+  <ItemGroup>
+    <Compile Include="..\..\src\WinUIMpvPlayer\Core\AppLogger.cs" Link="Core\AppLogger.cs" />
+    <Compile Include="..\..\src\WinUIMpvPlayer\Core\FolderPlaylistScanner.cs" Link="Core\FolderPlaylistScanner.cs" />
+    <Compile Include="..\..\src\WinUIMpvPlayer\Core\MpvNative.cs" Link="Core\MpvNative.cs" />
+    <Compile Include="..\..\src\WinUIMpvPlayer\Core\MpvPlayerEngine.cs" Link="Core\MpvPlayerEngine.cs" />
+    <Compile Include="..\..\src\WinUIMpvPlayer\Core\OscVisibilityController.cs" Link="Core\OscVisibilityController.cs" />
+    <Compile Include="..\..\src\WinUIMpvPlayer\Core\PlaybackSeekController.cs" Link="Core\PlaybackSeekController.cs" />
+    <Compile Include="..\..\src\WinUIMpvPlayer\Core\TrackItem.cs" Link="Core\TrackItem.cs" />
+    <Compile Include="..\..\src\WinUIMpvPlayer\Core\WatchHistoryStore.cs" Link="Core\WatchHistoryStore.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="..\..\native\win-x64\libmpv-2.dll" Condition="Exists('..\..\native\win-x64\libmpv-2.dll')">
+      <Link>libmpv-2.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+</Project>

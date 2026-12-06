@@ -15,7 +15,7 @@
         PointerMoved="RootGrid_PointerMoved"
         PointerExited="RootGrid_PointerExited"
         PointerWheelChanged="RootGrid_PointerWheelChanged"
-        KeyDown="RootGrid_KeyDown"
+        PreviewKeyDown="RootGrid_KeyDown"
         IsTabStop="True">
 
         <!-- Layer 1: Zero-copy hardware-accelerated libmpv video surface -->
@@ -26,7 +26,7 @@
             DoubleTapped="VideoSurface_DoubleTapped"
             Tapped="VideoSurface_Tapped">
             <rendering:MpvVideoView.ContextFlyout>
-                <MenuFlyout x:Name="VideoContextMenu" Opening="VideoContextMenu_Opening">
+                <MenuFlyout x:Name="VideoContextMenu" Opening="VideoContextMenu_Opening" Closed="VideoContextMenu_Closed">
                     <MenuFlyoutItem x:Name="CtxPlayPauseItem" Text="Play / Pause" Click="PlayPauseButton_Click">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE768;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
@@ -363,6 +363,7 @@
                         Maximum="100"
                         Value="0"
                         StepFrequency="0.1"
+                        IsTabStop="False"
                         IsThumbToolTipEnabled="False"
                         VerticalAlignment="Center"
                         PointerCaptureLost="SeekSlider_PointerCaptureLost"
@@ -411,6 +412,7 @@
                             Minimum="0"
                             Maximum="150"
                             Value="100"
+                            IsTabStop="False"
                             VerticalAlignment="Center"
                             ValueChanged="VolumeSlider_ValueChanged"
                             ToolTipService.ToolTip="Volume (Up/Down or Wheel)" />

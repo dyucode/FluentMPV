@@ -29,6 +29,8 @@ public sealed class MpvVideoView : Grid, IDisposable
 
     public MpvVideoView()
     {
+        // Explicit transparent background guarantees WinUI 3 hit-tests pointer moves across the entire video canvas
+        Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         _swapChainPanel = new SwapChainPanel
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -175,6 +177,10 @@ public sealed class MpvVideoView : Grid, IDisposable
                     _loggedFirstFrame = true;
                     AppLogger.Info($"First video frame rendered ({_renderHost.PixelWidth}x{_renderHost.PixelHeight}).");
                 }
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Error("Transient render frame error", ex);
             }
             finally
             {
