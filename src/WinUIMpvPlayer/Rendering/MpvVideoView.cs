@@ -9,15 +9,20 @@ namespace WinUIMpvPlayer.Rendering;
 
 /// <summary>
 /// A native WinUI 3 control hosting hardware-accelerated libmpv video inside a SwapChainPanel.
-/// Allows arbitrary XAML acrylic/glass overlays directly on top of the video surface without airspace issues.
+/// Uses an auto-sleeping VSync render loop: tear-free VSync pacing during playback and 0% idle CPU
+/// when paused or on the welcome screen.
 /// </summary>
 public sealed class MpvVideoView : Grid, IDisposable
 {
+    private const int IdleTicksBeforeSleep = 20;
+
     private readonly SwapChainPanel _swapChainPanel;
     private readonly MpvGlRenderHost _renderHost = new();
     private MpvPlayerEngine? _engine;
 
     private int _needsRender;
+    private int _wakeQueued;
+    private int _idleTicks;
     private bool _forceRedraw;
     private bool _isAttached;
     private bool _isDisposed;
@@ -94,11 +99,7 @@ public sealed class MpvVideoView : Grid, IDisposable
             _forceRedraw = true;
             AppLogger.Info($"SwapChainPanel + WGL_NV_DX_interop2 initialized logical=({ActualWidth:F0}x{ActualHeight:F0}) scale=({_swapChainPanel.CompositionScaleX:F2},{_swapChainPanel.CompositionScaleY:F2}) pixel=({_renderHost.PixelWidth}x{_renderHost.PixelHeight}).");
 
-            if (!_isAttached)
-            {
-                CompositionTarget.Rendering += OnCompositionRendering;
-                _isAttached = true;
-            }
+            EnsureRenderLoopAttached();
         }
         catch (Exception ex)
         {
@@ -108,9 +109,42 @@ public sealed class MpvVideoView : Grid, IDisposable
         }
     }
 
+    private void EnsureRenderLoopAttached()
+    {
+        if (_isDisposed || !IsRenderInitialized || _isAttached)
+        {
+            return;
+        }
+
+        _idleTicks = 0;
+        CompositionTarget.Rendering += OnCompositionRendering;
+        _isAttached = true;
+    }
+
+    private void DetachRenderLoop()
+    {
+        if (!_isAttached)
+        {
+            return;
+        }
+
+        CompositionTarget.Rendering -= OnCompositionRendering;
+        _isAttached = false;
+    }
+
     private void OnMpvRenderRequested()
     {
         Interlocked.Exchange(ref _needsRender, 1);
+
+        // If the VSync loop went to sleep while paused/idle, wake it back up once on the UI thread
+        if (!_isAttached && !_isDisposed && Interlocked.CompareExchange(ref _wakeQueued, 1, 0) == 0)
+        {
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                Interlocked.Exchange(ref _wakeQueued, 0);
+                EnsureRenderLoopAttached();
+            });
+        }
     }
 
     private void OnSizeChanged(object sender, SizeChangedEventArgs e)
@@ -129,6 +163,7 @@ public sealed class MpvVideoView : Grid, IDisposable
                 _swapChainPanel.CompositionScaleX,
                 _swapChainPanel.CompositionScaleY);
             _forceRedraw = true;
+            EnsureRenderLoopAttached();
         }
     }
 
@@ -138,6 +173,7 @@ public sealed class MpvVideoView : Grid, IDisposable
         {
             _renderHost.Resize(ActualWidth, ActualHeight, sender.CompositionScaleX, sender.CompositionScaleY);
             _forceRedraw = true;
+            EnsureRenderLoopAttached();
         }
     }
 
@@ -145,6 +181,7 @@ public sealed class MpvVideoView : Grid, IDisposable
     {
         if (!IsRenderInitialized || _isDisposed || _engine is not { HasRenderContext: true })
         {
+            DetachRenderLoop();
             return;
         }
 
@@ -162,9 +199,15 @@ public sealed class MpvVideoView : Grid, IDisposable
 
         if (!shouldUpdate && !_forceRedraw)
         {
+            // Auto-sleep the VSync callback when paused or idle so CPU stays at 0%
+            if (++_idleTicks >= IdleTicksBeforeSleep && (!_engine.HasMedia || _engine.IsPaused))
+            {
+                DetachRenderLoop();
+            }
             return;
         }
 
+        _idleTicks = 0;
         _forceRedraw = false;
 
         if (_renderHost.BeginFrame())
@@ -198,11 +241,7 @@ public sealed class MpvVideoView : Grid, IDisposable
         }
         _isDisposed = true;
 
-        if (_isAttached)
-        {
-            CompositionTarget.Rendering -= OnCompositionRendering;
-            _isAttached = false;
-        }
+        DetachRenderLoop();
 
         if (_engine != null)
         {

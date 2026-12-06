@@ -50,6 +50,9 @@ public sealed partial class MainWindow : Window
     private double? _pendingResumeSeconds;
     private DateTimeOffset _lastHistorySaveUtc = DateTimeOffset.MinValue;
     private int _rotationDegrees;
+    private int _lastDisplayedPosSec = -1;
+    private int _lastDisplayedDurSec = -1;
+    private int _folderScanGeneration;
     private bool _isUpdatingSeekSlider;
     private bool _isUpdatingVolumeSlider;
     private bool _isUpdatingTrackCombos;
@@ -306,19 +309,38 @@ public sealed partial class MainWindow : Window
             if (duration > 0 && _seekController.ShouldAcceptEnginePosition(position, now))
             {
                 _isUpdatingSeekSlider = true;
-                SeekSlider.Maximum = duration;
+                if (Math.Abs(SeekSlider.Maximum - duration) > 0.05)
+                {
+                    SeekSlider.Maximum = duration;
+                }
                 SeekSlider.Value = Math.Clamp(position, 0, duration);
                 _isUpdatingSeekSlider = false;
-                CurrentTimeText.Text = FormatTime(position);
+
+                int posSec = (int)position;
+                if (posSec != _lastDisplayedPosSec)
+                {
+                    _lastDisplayedPosSec = posSec;
+                    CurrentTimeText.Text = FormatTime(position);
+                }
             }
             else if (!_seekController.IsDragging && _seekController.PendingTargetSeconds is double pending)
             {
-                CurrentTimeText.Text = FormatTime(pending);
+                int pendingSec = (int)pending;
+                if (pendingSec != _lastDisplayedPosSec)
+                {
+                    _lastDisplayedPosSec = pendingSec;
+                    CurrentTimeText.Text = FormatTime(pending);
+                }
             }
 
             if (duration > 0)
             {
-                DurationText.Text = FormatTime(duration);
+                int durSec = (int)duration;
+                if (durSec != _lastDisplayedDurSec)
+                {
+                    _lastDisplayedDurSec = durSec;
+                    DurationText.Text = FormatTime(duration);
+                }
             }
             SaveCurrentHistory(force: false);
         });
@@ -479,17 +501,45 @@ public sealed partial class MainWindow : Window
         int playTargetIndex;
         if (!appendOnly && mediaList.Count == 1 && File.Exists(mediaList[0]))
         {
-            // Auto-populate sibling videos in natural order (EP2 before EP10)
-            var (siblings, selectedIdx) = FolderPlaylistScanner.ScanSiblingMedia(mediaList[0]);
-            foreach (var item in siblings)
+            // Start playback IMMEDIATELY with zero disk-scan stutter, then populate sibling folder playlist off-thread
+            var singleFile = mediaList[0];
+            _playlist.Add(new PlaylistEntry
             {
-                _playlist.Add(new PlaylistEntry
+                PathOrUrl = singleFile,
+                DisplayName = Path.GetFileName(singleFile)
+            });
+            playTargetIndex = 0;
+
+            int scanGen = Interlocked.Increment(ref _folderScanGeneration);
+            _ = Task.Run(() => FolderPlaylistScanner.ScanSiblingMedia(singleFile))
+                .ContinueWith(t =>
                 {
-                    PathOrUrl = item,
-                    DisplayName = Path.GetFileName(item)
-                });
-            }
-            playTargetIndex = selectedIdx;
+                    if (!t.IsCompletedSuccessfully) return;
+                    var (siblings, selectedIdx) = t.Result;
+                    if (siblings.Count <= 1) return;
+
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (scanGen != _folderScanGeneration ||
+                            !string.Equals(_currentMediaPath, singleFile, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return;
+                        }
+
+                        _playlist.Clear();
+                        foreach (var item in siblings)
+                        {
+                            _playlist.Add(new PlaylistEntry
+                            {
+                                PathOrUrl = item,
+                                DisplayName = Path.GetFileName(item)
+                            });
+                        }
+                        _currentPlaylistIndex = selectedIdx;
+                        PlaylistListView.SelectedIndex = selectedIdx;
+                        UpdatePlaylistSummary();
+                    });
+                }, TaskScheduler.Default);
         }
         else
         {
@@ -542,6 +592,8 @@ public sealed partial class MainWindow : Window
         _currentMediaPath = entry.PathOrUrl;
         _pendingResumeSeconds = _history.GetResumePosition(entry.PathOrUrl);
         _seekController.Reset();
+        _lastDisplayedPosSec = -1;
+        _lastDisplayedDurSec = -1;
 
         TitleText.Text = entry.DisplayName;
         WelcomeOverlay.Visibility = Visibility.Collapsed;

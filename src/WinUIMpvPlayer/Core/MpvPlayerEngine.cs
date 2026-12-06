@@ -13,6 +13,8 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
     private volatile bool _isDisposed;
     private volatile bool _isInitialized;
     private volatile bool _eofSignaledForCurrentFile;
+    private long _lastTimeEmitTickMs;
+    private double _lastTimeEmitPos = -100;
     private readonly object _renderLock = new();
 
     // Keep delegates pinned for the lifetime of the render context so GC never collects them
@@ -63,6 +65,10 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
         MpvNative.SetOptionString(_mpvHandle, "vo", "libmpv");
         MpvNative.SetOptionString(_mpvHandle, "hwdec", "auto-copy");
         MpvNative.SetOptionString(_mpvHandle, "hwdec-codecs", "all");
+        MpvNative.SetOptionString(_mpvHandle, "vd-lavc-threads", "0");
+        MpvNative.SetOptionString(_mpvHandle, "fbo-format", "rgba8");
+        MpvNative.SetOptionString(_mpvHandle, "demuxer-max-bytes", "150MiB");
+        MpvNative.SetOptionString(_mpvHandle, "demuxer-max-back-bytes", "75MiB");
         MpvNative.SetOptionString(_mpvHandle, "keep-open", "yes");
         MpvNative.SetOptionString(_mpvHandle, "osc", "no");
         MpvNative.SetOptionString(_mpvHandle, "osd-level", "0");
@@ -267,6 +273,8 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
         }
 
         _eofSignaledForCurrentFile = false;
+        _lastTimeEmitTickMs = 0;
+        _lastTimeEmitPos = -100;
         Position = 0;
         Duration = 0;
         HasMedia = true;
@@ -636,7 +644,14 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
                 if (!double.IsNaN(pos) && !double.IsInfinity(pos) && pos >= 0)
                 {
                     Position = pos;
-                    TimeChanged?.Invoke(Position, Duration);
+                    long nowTick = Environment.TickCount64;
+                    // Throttle steady playback UI updates to ~5Hz (200ms), but emit immediately on seeks/jumps
+                    if (nowTick - _lastTimeEmitTickMs >= 200 || Math.Abs(pos - _lastTimeEmitPos) >= 1.0)
+                    {
+                        _lastTimeEmitTickMs = nowTick;
+                        _lastTimeEmitPos = pos;
+                        TimeChanged?.Invoke(Position, Duration);
+                    }
                 }
                 break;
 
@@ -645,6 +660,8 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
                 if (!double.IsNaN(dur) && !double.IsInfinity(dur) && dur >= 0)
                 {
                     Duration = dur;
+                    _lastTimeEmitTickMs = Environment.TickCount64;
+                    _lastTimeEmitPos = Position;
                     TimeChanged?.Invoke(Position, Duration);
                 }
                 break;
