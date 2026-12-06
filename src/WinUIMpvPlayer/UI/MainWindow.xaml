@@ -73,6 +73,13 @@
                         <MenuFlyoutItem Text="2.0x" Click="SpeedMenu_Click" Tag="2.0" />
                         <MenuFlyoutItem Text="3.0x" Click="SpeedMenu_Click" Tag="3.0" />
                     </MenuFlyoutSubItem>
+                    <MenuFlyoutSubItem Text="GLSL Shader">
+                        <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE945;" /></MenuFlyoutSubItem.Icon>
+                        <ToggleMenuFlyoutItem x:Name="CtxShaderNoneItem" Text="Off (Native)" IsChecked="True" Click="CtxShader_Click" Tag="none" />
+                        <ToggleMenuFlyoutItem x:Name="CtxShaderAnimeItem" Text="Anime Crisp LineArt (GLSL)" Click="CtxShader_Click" Tag="anime-lineart" />
+                        <ToggleMenuFlyoutItem x:Name="CtxShaderCasItem" Text="Cinema Adaptive Sharpen · CAS" Click="CtxShader_Click" Tag="cinema-cas" />
+                        <ToggleMenuFlyoutItem x:Name="CtxShaderClarityItem" Text="HDR Micro-Contrast Clarity" Click="CtxShader_Click" Tag="clarity-boost" />
+                    </MenuFlyoutSubItem>
                     <MenuFlyoutSubItem Text="Hardware Decoding">
                         <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE950;" /></MenuFlyoutSubItem.Icon>
                         <ToggleMenuFlyoutItem x:Name="CtxDecodeAutoItem" Text="Auto (GPU + Fallback)" IsChecked="True" Click="CtxDecodeMode_Click" Tag="auto" />
@@ -93,6 +100,9 @@
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE722;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
                     <MenuFlyoutSeparator />
+                    <MenuFlyoutItem Text="Settings... (Ctrl+,)" Click="SettingsButton_Click">
+                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE713;" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
                     <ToggleMenuFlyoutItem x:Name="CtxStatsForNerdsItem" Text="Stats for Nerds (I)" Click="StatsForNerdsMenu_Click">
                         <ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE9D9;" /></ToggleMenuFlyoutItem.Icon>
                     </ToggleMenuFlyoutItem>
@@ -229,6 +239,85 @@
                             </ListView.ItemTemplate>
                         </ListView>
                     </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- Layer 2b: Mini Music Mode Overlay (shown automatically for pure audio files) -->
+        <Grid
+            x:Name="AudioModeOverlay"
+            HorizontalAlignment="Stretch"
+            VerticalAlignment="Stretch"
+            Visibility="Collapsed"
+            IsHitTestVisible="False">
+            <Grid.Background>
+                <RadialGradientBrush Center="0.5,0.42" RadiusX="0.6" RadiusY="0.6">
+                    <GradientStop Color="#363B82F6" Offset="0.0" />
+                    <GradientStop Color="#166366F1" Offset="0.45" />
+                    <GradientStop Color="#FF09090C" Offset="1.0" />
+                </RadialGradientBrush>
+            </Grid.Background>
+            <Border
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Margin="0,0,0,72"
+                Padding="36,30"
+                CornerRadius="22"
+                Background="{StaticResource OscAcrylicBrush}"
+                BorderBrush="{StaticResource GlassBorderBrush}"
+                BorderThickness="1"
+                MinWidth="340"
+                MaxWidth="460">
+                <StackPanel Spacing="14" HorizontalAlignment="Center">
+                    <Border
+                        Width="104"
+                        Height="104"
+                        CornerRadius="24"
+                        HorizontalAlignment="Center"
+                        BorderBrush="#33FFFFFF"
+                        BorderThickness="1">
+                        <Border.Background>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                <GradientStop Color="#FF1E293B" Offset="0" />
+                                <GradientStop Color="#FF312E81" Offset="0.55" />
+                                <GradientStop Color="#FF0F172A" Offset="1" />
+                            </LinearGradientBrush>
+                        </Border.Background>
+                        <FontIcon Glyph="&#xE8D6;" FontSize="44" Foreground="#F0FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <TextBlock
+                        x:Name="AudioTitleText"
+                        Text="Audio Track"
+                        FontSize="18"
+                        FontWeight="SemiBold"
+                        Foreground="#F5FFFFFF"
+                        TextAlignment="Center"
+                        TextTrimming="CharacterEllipsis"
+                        MaxWidth="380" />
+                    <TextBlock
+                        x:Name="AudioArtistText"
+                        Text="Unknown Artist"
+                        FontSize="13"
+                        Foreground="#B0FFFFFF"
+                        TextAlignment="Center"
+                        TextTrimming="CharacterEllipsis"
+                        MaxWidth="380" />
+                    <Border
+                        x:Name="AudioFormatBadge"
+                        HorizontalAlignment="Center"
+                        Padding="10,4"
+                        CornerRadius="12"
+                        Background="#22FFFFFF"
+                        BorderBrush="#24FFFFFF"
+                        BorderThickness="1">
+                        <TextBlock
+                            x:Name="AudioFormatText"
+                            Text="Hi-Res Audio"
+                            FontSize="11"
+                            FontWeight="SemiBold"
+                            FontFamily="Cascadia Mono, Consolas"
+                            Foreground="#93C5FD" />
+                    </Border>
                 </StackPanel>
             </Border>
         </Grid>
@@ -538,6 +627,9 @@
                         IsTabStop="False"
                         IsThumbToolTipEnabled="False"
                         VerticalAlignment="Center"
+                        PointerEntered="SeekSlider_PointerEntered"
+                        PointerMoved="SeekSlider_PointerMoved"
+                        PointerExited="SeekSlider_PointerExited"
                         PointerCaptureLost="SeekSlider_PointerCaptureLost"
                         ValueChanged="SeekSlider_ValueChanged" />
 
@@ -681,6 +773,13 @@
                         </Button>
 
                         <Button
+                            Style="{StaticResource OscIconButtonStyle}"
+                            Click="SettingsButton_Click"
+                            ToolTipService.ToolTip="Settings (Ctrl+,)">
+                            <FontIcon Glyph="&#xE713;" FontSize="14" />
+                        </Button>
+
+                        <Button
                             x:Name="FullscreenButton"
                             Style="{StaticResource OscIconButtonStyle}"
                             Click="FullscreenButton_Click"
@@ -690,6 +789,44 @@
                     </StackPanel>
                 </Grid>
             </Grid>
+        </Border>
+
+        <!-- Layer 6b: IINA / YouTube-style Floating Hover Seekbar Thumbnail Preview Card -->
+        <Border
+            x:Name="SeekPreviewCard"
+            HorizontalAlignment="Left"
+            VerticalAlignment="Bottom"
+            Margin="0,0,0,122"
+            Padding="5"
+            CornerRadius="10"
+            Background="#EE0B0D14"
+            BorderBrush="#38FFFFFF"
+            BorderThickness="1"
+            Visibility="Collapsed"
+            IsHitTestVisible="False">
+            <Border.RenderTransform>
+                <TranslateTransform x:Name="SeekPreviewTranslate" X="0" />
+            </Border.RenderTransform>
+            <StackPanel Spacing="4">
+                <Border
+                    x:Name="SeekPreviewImageHost"
+                    Width="224"
+                    Height="126"
+                    CornerRadius="7"
+                    Background="#FF06070A"
+                    Visibility="Collapsed">
+                    <Image x:Name="SeekPreviewImage" Stretch="UniformToFill" Width="224" Height="126" />
+                </Border>
+                <TextBlock
+                    x:Name="SeekPreviewTimeText"
+                    Text="00:00"
+                    FontSize="11.5"
+                    FontWeight="SemiBold"
+                    FontFamily="Cascadia Mono, Consolas"
+                    Foreground="#F4FFFFFF"
+                    HorizontalAlignment="Center"
+                    Margin="6,1" />
+            </StackPanel>
         </Border>
 
         <!-- Layer 7: IINA-style Glass Side Drawer (Tracks / Playlist) -->
@@ -793,6 +930,39 @@
                                 <Button Grid.Column="1" Content="-0.1s" Click="SubDelayMinus_Click" CornerRadius="8" FontSize="11.5" ToolTipService.ToolTip="Subtitle Delay -0.1s" />
                                 <Button Grid.Column="2" Content="+0.1s" Click="SubDelayPlus_Click" CornerRadius="8" FontSize="11.5" ToolTipService.ToolTip="Subtitle Delay +0.1s" />
                             </Grid>
+
+                            <TextBlock Text="SECONDARY SUBTITLE (DUAL)" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" Margin="0,6,0,0" />
+                            <ComboBox
+                                x:Name="SecondarySubtitleCombo"
+                                HorizontalAlignment="Stretch"
+                                DisplayMemberPath="DisplayName"
+                                SelectionChanged="SecondarySubtitleCombo_SelectionChanged" />
+
+                            <Grid ColumnSpacing="8" Margin="0,4,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="52" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Size" FontSize="11.5" Foreground="#BBFFFFFF" VerticalAlignment="Center" />
+                                <Slider x:Name="SubSizeSlider" Grid.Column="1" Minimum="24" Maximum="72" Value="44" IsTabStop="False" ValueChanged="SubStyleSlider_ValueChanged" />
+                            </Grid>
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="52" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Pos Y" FontSize="11.5" Foreground="#BBFFFFFF" VerticalAlignment="Center" />
+                                <Slider x:Name="SubMarginSlider" Grid.Column="1" Minimum="8" Maximum="120" Value="36" IsTabStop="False" ValueChanged="SubStyleSlider_ValueChanged" />
+                            </Grid>
+                            <ComboBox
+                                x:Name="SubColorCombo"
+                                HorizontalAlignment="Stretch"
+                                SelectedIndex="0"
+                                SelectionChanged="SubColorCombo_SelectionChanged">
+                                <ComboBoxItem Content="Subtitle Color: Pure White" Tag="#FFFFFFFF" />
+                                <ComboBoxItem Content="Subtitle Color: Cinema Yellow" Tag="#FFFFE066" />
+                                <ComboBoxItem Content="Subtitle Color: Ice Cyan" Tag="#FF7DD3FC" />
+                            </ComboBox>
                         </StackPanel>
 
                         <!-- Quick Actions -->
@@ -854,6 +1024,20 @@
                                     <TextBlock Text="Toggle Stats for Nerds (I)" FontSize="12" />
                                 </StackPanel>
                             </Button>
+                        </StackPanel>
+
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="GLSL SHADER ENHANCEMENT" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
+                            <ComboBox
+                                x:Name="ShaderCombo"
+                                HorizontalAlignment="Stretch"
+                                SelectedIndex="0"
+                                SelectionChanged="ShaderCombo_SelectionChanged">
+                                <ComboBoxItem Content="Off (Native)" Tag="none" />
+                                <ComboBoxItem Content="Anime Crisp LineArt (GLSL)" Tag="anime-lineart" />
+                                <ComboBoxItem Content="Cinema Adaptive Sharpen · CAS (GLSL)" Tag="cinema-cas" />
+                                <ComboBoxItem Content="HDR Micro-Contrast Clarity (GLSL)" Tag="clarity-boost" />
+                            </ComboBox>
                         </StackPanel>
 
                         <StackPanel Spacing="6">
@@ -989,5 +1173,89 @@
                 </Grid>
             </Grid>
         </Border>
+
+        <!-- Layer 8: Modern Glass Settings Overlay (Ctrl+, or Gear Icon) -->
+        <Grid
+            x:Name="SettingsOverlay"
+            HorizontalAlignment="Stretch"
+            VerticalAlignment="Stretch"
+            Background="#9905060A"
+            Visibility="Collapsed"
+            PointerEntered="Osc_PointerEntered"
+            PointerExited="Osc_PointerExited">
+            <Border
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Width="520"
+                MaxHeight="620"
+                Padding="24,20"
+                CornerRadius="18"
+                Background="{StaticResource DrawerAcrylicBrush}"
+                BorderBrush="{StaticResource GlassBorderBrush}"
+                BorderThickness="1">
+                <Grid RowSpacing="14">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0">
+                        <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                            <FontIcon Glyph="&#xE713;" FontSize="16" Foreground="#60A5FA" />
+                            <TextBlock Text="FluentMPV Settings" FontSize="17" FontWeight="SemiBold" Foreground="#F4FFFFFF" />
+                        </StackPanel>
+                        <Button
+                            HorizontalAlignment="Right"
+                            Style="{StaticResource OscIconButtonStyle}"
+                            Click="CloseSettingsButton_Click"
+                            MinWidth="30"
+                            MinHeight="30"
+                            Padding="4">
+                            <FontIcon Glyph="&#xE711;" FontSize="12" />
+                        </Button>
+                    </Grid>
+
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0,0,8,0">
+                        <StackPanel Spacing="14">
+                            <TextBlock Text="PLAYBACK &amp; BEHAVIOR" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
+                            <ToggleSwitch x:Name="SetAutoResumeToggle" Header="Auto-Resume Watch History" Toggled="SettingsToggle_Changed" />
+                            <ToggleSwitch x:Name="SetAutoFolderToggle" Header="Auto-Load Sibling Videos into Playlist" Toggled="SettingsToggle_Changed" />
+                            <ToggleSwitch x:Name="SetSingleInstanceToggle" Header="Single-Instance Window Reuse" Toggled="SettingsToggle_Changed" />
+                            <ToggleSwitch x:Name="SetThumbnailsToggle" Header="Seekbar Hover Video Thumbnail Previews" Toggled="SettingsToggle_Changed" />
+
+                            <Border Height="1" Background="#1AFFFFFF" Margin="0,4" />
+                            <TextBlock Text="SUBTITLE APPEARANCE" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
+                            <ComboBox x:Name="SetSubFontCombo" Header="Subtitle Font Family" HorizontalAlignment="Stretch" SelectionChanged="SettingsSubFont_Changed">
+                                <ComboBoxItem Content="Microsoft YaHei UI" Tag="Microsoft YaHei UI" />
+                                <ComboBoxItem Content="Segoe UI" Tag="Segoe UI" />
+                                <ComboBoxItem Content="Noto Sans CJK SC" Tag="Noto Sans CJK SC" />
+                                <ComboBoxItem Content="SimHei" Tag="SimHei" />
+                                <ComboBoxItem Content="Arial" Tag="Arial" />
+                            </ComboBox>
+
+                            <Border Height="1" Background="#1AFFFFFF" Margin="0,4" />
+                            <TextBlock Text="ABOUT &amp; PRIVACY" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
+                            <Border Padding="12" CornerRadius="10" Background="#14FFFFFF">
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="FluentMPV v0.5.0 · 100% Ad-Free · Zero Telemetry" FontSize="12.5" FontWeight="SemiBold" Foreground="#F0FFFFFF" />
+                                    <TextBlock Text="Native WinUI 3 + libmpv + Persistent D3D11 GPU Bridge. All settings &amp; history stay 100% local on your PC." FontSize="11.5" Foreground="#AAFFFFFF" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <Grid Grid.Row="2" ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Button Grid.Column="0" Content="Reset Defaults" Click="ResetSettingsButton_Click" CornerRadius="8" />
+                        <Button Grid.Column="2" Content="Done" Style="{StaticResource AccentButtonStyle}" Click="CloseSettingsButton_Click" CornerRadius="8" Padding="20,7" />
+                    </Grid>
+                </Grid>
+            </Border>
+        </Grid>
     </Grid>
 </Window>

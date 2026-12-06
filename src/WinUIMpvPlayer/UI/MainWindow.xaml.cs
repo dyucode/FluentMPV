@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
@@ -7,6 +8,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
 using Windows.Media;
@@ -32,7 +34,9 @@ public sealed partial class MainWindow : Window
     };
 
     private readonly MpvPlayerEngine _engine = new();
+    private readonly AppSettingsStore _settingsStore = new();
     private readonly WatchHistoryStore _history = new();
+    private readonly SeekbarThumbnailService _thumbnailService = new();
     private readonly PlaybackSeekController _seekController = new();
     private readonly OscVisibilityController _oscController = new();
     private readonly ObservableCollection<PlaylistEntry> _playlist = new();
@@ -45,6 +49,10 @@ public sealed partial class MainWindow : Window
     private AppWindow? _appWindow;
     private nint _hwnd;
     private SystemMediaTransportControls? _smtc;
+    private WriteableBitmap? _seekPreviewBitmap;
+    private int _activePreviewBucket = -1;
+    private bool _isHoveringSeekSlider;
+    private bool _isUpdatingSettingsUi;
     private bool _isStatsForNerdsVisible;
     private int _brandLogoTapCount;
     private long _lastBrandLogoTapTickMs;
@@ -181,8 +189,11 @@ public sealed partial class MainWindow : Window
             _engine.BufferingChanged += OnEngineBufferingChanged;
             _engine.FileLoaded += OnEngineFileLoaded;
             _engine.MediaEnded += OnEngineMediaEnded;
+            _thumbnailService.ThumbnailReady += OnThumbnailReady;
 
             VideoView.AttachEngine(_engine);
+            SyncUiFromSettings();
+            _engine.ApplyPersistedSettings(_settingsStore.Current);
         }
         catch (Exception ex)
         {
@@ -284,6 +295,8 @@ public sealed partial class MainWindow : Window
         SaveCurrentHistory(force: true);
         _autoHideTimer.Stop();
         _osdTimer.Stop();
+        _thumbnailService.ThumbnailReady -= OnThumbnailReady;
+        _thumbnailService.Dispose();
         VideoView.Dispose();
         _engine.Dispose();
     }
@@ -445,6 +458,9 @@ public sealed partial class MainWindow : Window
             SubtitleTrackCombo.ItemsSource = subTracks;
             SubtitleTrackCombo.SelectedItem = subTracks.FirstOrDefault(t => t.IsSelected) ?? subTracks.FirstOrDefault();
 
+            SecondarySubtitleCombo.ItemsSource = subTracks;
+            SecondarySubtitleCombo.SelectedItem = subTracks.FirstOrDefault(t => t.Id == _engine.SecondarySubtitleTrackId) ?? subTracks.FirstOrDefault();
+
             _isUpdatingTrackCombos = false;
         });
     }
@@ -463,15 +479,16 @@ public sealed partial class MainWindow : Window
         {
             _subDelayTotal = 0;
             WelcomeOverlay.Visibility = Visibility.Collapsed;
+            UpdateAudioModeOverlay();
             SystemIntegration.SetKeepDisplayAwake(!_engine.IsPaused);
             SystemIntegration.UpdateSmtcMetadata(_smtc, TitleText.Text, _engine.IsPaused, true);
-            if (_pendingResumeSeconds is double resumeSec && resumeSec >= 5.0)
+            if (_settingsStore.Current.AutoResumePlayback && _pendingResumeSeconds is double resumeSec && resumeSec >= 5.0)
             {
                 _pendingResumeSeconds = null;
                 _engine.SeekAbsolute(resumeSec);
                 ShowOsd("\uE81C", $"Resumed at {FormatTime(resumeSec)}");
             }
-            ShowChrome();
+            ShowChrome(keepVisible: _engine.IsAudioOnly);
         });
     }
 
@@ -533,7 +550,7 @@ public sealed partial class MainWindow : Window
         }
 
         int playTargetIndex;
-        if (!appendOnly && mediaList.Count == 1 && File.Exists(mediaList[0]))
+        if (!appendOnly && mediaList.Count == 1 && File.Exists(mediaList[0]) && _settingsStore.Current.AutoFolderPlaylist)
         {
             // Start playback IMMEDIATELY with zero disk-scan stutter, then populate sibling folder playlist off-thread
             var singleFile = mediaList[0];
@@ -624,8 +641,13 @@ public sealed partial class MainWindow : Window
         PlaylistListView.SelectedIndex = index;
         var entry = _playlist[index];
         _currentMediaPath = entry.PathOrUrl;
-        _pendingResumeSeconds = _history.GetResumePosition(entry.PathOrUrl);
+        _pendingResumeSeconds = _settingsStore.Current.AutoResumePlayback
+            ? _history.GetResumePosition(entry.PathOrUrl)
+            : null;
         _seekController.Reset();
+        _thumbnailService.ClearMedia();
+        _activePreviewBucket = -1;
+        SeekPreviewCard.Visibility = Visibility.Collapsed;
         _lastDisplayedPosSec = -1;
         _lastDisplayedDurSec = -1;
 
@@ -855,6 +877,14 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        // Settings shortcut: Ctrl + ,
+        if (ctrl && e.Key == (VirtualKey)188)
+        {
+            ToggleSettingsOverlay();
+            e.Handled = true;
+            return;
+        }
+
         switch (e.Key)
         {
             case VirtualKey.Space:
@@ -927,7 +957,11 @@ public sealed partial class MainWindow : Window
                 break;
 
             case VirtualKey.Escape:
-                if (SideDrawer.Visibility == Visibility.Visible)
+                if (SettingsOverlay.Visibility == Visibility.Visible)
+                {
+                    CloseSettingsOverlay();
+                }
+                else if (SideDrawer.Visibility == Visibility.Visible)
                 {
                     SideDrawer.Visibility = Visibility.Collapsed;
                     _oscController.SetDrawerOpen(false, _engine.HasMedia, _engine.IsPaused);
@@ -1129,6 +1163,8 @@ public sealed partial class MainWindow : Window
     {
         if (_isUpdatingVolumeSlider) return;
         _engine.SetVolume(e.NewValue);
+        _settingsStore.Current.DefaultVolume = e.NewValue;
+        _settingsStore.Save();
     }
 
     private void SpeedMenu_Click(object sender, RoutedEventArgs e)
@@ -1239,6 +1275,10 @@ public sealed partial class MainWindow : Window
         CtxDecodeAutoItem.IsChecked = _engine.DecodeMode == HardwareDecodeMode.Auto;
         CtxDecodeHwItem.IsChecked = _engine.DecodeMode == HardwareDecodeMode.ForceHardware;
         CtxDecodeSwItem.IsChecked = _engine.DecodeMode == HardwareDecodeMode.ForceSoftware;
+        CtxShaderNoneItem.IsChecked = _engine.ActiveShaderProfile == ShaderManager.ProfileNone;
+        CtxShaderAnimeItem.IsChecked = _engine.ActiveShaderProfile == ShaderManager.ProfileAnimeLineArt;
+        CtxShaderCasItem.IsChecked = _engine.ActiveShaderProfile == ShaderManager.ProfileCinemaCas;
+        CtxShaderClarityItem.IsChecked = _engine.ActiveShaderProfile == ShaderManager.ProfileClarityBoost;
 
         CtxAudioSubMenu.Items.Clear();
         if (_cachedAudioTracks.Count == 0)
@@ -1339,6 +1379,13 @@ public sealed partial class MainWindow : Window
     private void ApplyDecodeMode(HardwareDecodeMode mode)
     {
         _engine.SetHardwareDecodeMode(mode);
+        _settingsStore.Current.DecodeMode = mode switch
+        {
+            HardwareDecodeMode.ForceHardware => "hw",
+            HardwareDecodeMode.ForceSoftware => "sw",
+            _ => "auto"
+        };
+        _settingsStore.Save();
 
         _isUpdatingVideoControls = true;
         DecodeModeCombo.SelectedIndex = mode switch
@@ -1507,6 +1554,8 @@ public sealed partial class MainWindow : Window
         {
             CrashDiagnostics.RecordBreadcrumb("UI", "INFO", $"ApplyVisualPreset({tag})");
             _engine.ApplyVisualPreset(tag);
+            _settingsStore.Current.VisualPreset = tag;
+            _settingsStore.Save();
 
             _isUpdatingVideoControls = true;
             try
@@ -1700,6 +1749,318 @@ public sealed partial class MainWindow : Window
         UpdatePlaylistSummary();
     }
 
+    // --- Phase 2: Hover Seekbar Thumbnail Preview ---
+    private void SeekSlider_PointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        _isHoveringSeekSlider = true;
+        UpdateSeekHoverPreview(e);
+    }
+
+    private void SeekSlider_PointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (_isHoveringSeekSlider)
+        {
+            UpdateSeekHoverPreview(e);
+        }
+    }
+
+    private void SeekSlider_PointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        _isHoveringSeekSlider = false;
+        SeekPreviewCard.Visibility = Visibility.Collapsed;
+    }
+
+    private void UpdateSeekHoverPreview(PointerRoutedEventArgs e)
+    {
+        if (!_engine.HasMedia || _engine.Duration <= 0 || SeekSlider.ActualWidth <= 10)
+        {
+            SeekPreviewCard.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var localPt = e.GetCurrentPoint(SeekSlider).Position;
+        var ratio = Math.Clamp(localPt.X / SeekSlider.ActualWidth, 0.0, 1.0);
+        var hoverSec = ratio * _engine.Duration;
+        SeekPreviewTimeText.Text = FormatTime(hoverSec);
+
+        // Position floating preview card centered directly above hovered seekbar X, clamped to window bounds
+        var rootPt = e.GetCurrentPoint(RootGrid).Position;
+        bool showThumb = _settingsStore.Current.SeekbarThumbnailsEnabled &&
+                         !_engine.IsAudioOnly &&
+                         SeekbarThumbnailService.CanGenerateForPath(_currentMediaPath);
+
+        SeekPreviewImageHost.Visibility = showThumb ? Visibility.Visible : Visibility.Collapsed;
+        double cardWidth = showThumb ? 236 : 74;
+        double clampedX = Math.Clamp(rootPt.X - cardWidth / 2.0, 14, Math.Max(14, RootGrid.ActualWidth - cardWidth - 14));
+        SeekPreviewTranslate.X = clampedX;
+        SeekPreviewCard.Visibility = Visibility.Visible;
+
+        if (showThumb)
+        {
+            int bucket = SeekbarThumbnailService.QuantizeSeconds(hoverSec);
+            if (bucket != _activePreviewBucket)
+            {
+                _activePreviewBucket = bucket;
+                var cached = _thumbnailService.RequestThumbnail(_currentMediaPath, hoverSec);
+                if (cached != null)
+                {
+                    RenderThumbnailToImage(cached);
+                }
+            }
+        }
+    }
+
+    private void OnThumbnailReady(ThumbnailFrame frame)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!_isHoveringSeekSlider ||
+                !string.Equals(frame.MediaPath, _currentMediaPath, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+            if (Math.Abs(frame.BucketSeconds - _activePreviewBucket) <= 4)
+            {
+                RenderThumbnailToImage(frame);
+            }
+        });
+    }
+
+    private void RenderThumbnailToImage(ThumbnailFrame frame)
+    {
+        try
+        {
+            if (_seekPreviewBitmap == null ||
+                _seekPreviewBitmap.PixelWidth != frame.Width ||
+                _seekPreviewBitmap.PixelHeight != frame.Height)
+            {
+                _seekPreviewBitmap = new WriteableBitmap(frame.Width, frame.Height);
+                SeekPreviewImage.Source = _seekPreviewBitmap;
+            }
+
+            using var stream = _seekPreviewBitmap.PixelBuffer.AsStream();
+            stream.Position = 0;
+            stream.Write(frame.BgraPixels, 0, frame.BgraPixels.Length);
+            _seekPreviewBitmap.Invalidate();
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error("RenderThumbnailToImage failed", ex);
+        }
+    }
+
+    // --- Phase 2: Mini Music Mode (Pure Audio Overlay) ---
+    private void UpdateAudioModeOverlay()
+    {
+        var info = _engine.QueryAudioMetadata(_currentMediaPath);
+        if (info.IsAudioOnly)
+        {
+            AudioTitleText.Text = info.Title;
+            AudioArtistText.Text = string.IsNullOrWhiteSpace(info.Album)
+                ? info.Artist
+                : $"{info.Artist} · {info.Album}";
+            AudioFormatText.Text = string.IsNullOrWhiteSpace(info.FormatInfo) ? "Audio" : info.FormatInfo;
+            AudioModeOverlay.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            AudioModeOverlay.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    // --- Phase 2: Dual Subtitles & Subtitle Styling ---
+    private void SecondarySubtitleCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isUpdatingTrackCombos) return;
+        if (SecondarySubtitleCombo.SelectedItem is TrackItem track)
+        {
+            _engine.SetSecondarySubtitleTrack(track.Id);
+            ShowOsd("\uED1E", track.Id == 0 ? "Dual Subtitle: Off" : $"2nd Subtitle: {track.DisplayName}");
+        }
+    }
+
+    private void SubStyleSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
+    {
+        if (_isUpdatingSettingsUi || !_engine.IsInitialized || SubSizeSlider == null || SubMarginSlider == null) return;
+        _settingsStore.Current.SubtitleFontSize = SubSizeSlider.Value;
+        _settingsStore.Current.SubtitleMarginY = (int)Math.Round(SubMarginSlider.Value);
+        ApplyAndSaveSubtitleStyle();
+    }
+
+    private void SubColorCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isUpdatingSettingsUi || !_engine.IsInitialized) return;
+        if (SubColorCombo.SelectedItem is ComboBoxItem item && item.Tag is string colorHex)
+        {
+            _settingsStore.Current.SubtitleColor = colorHex;
+            ApplyAndSaveSubtitleStyle();
+            ShowOsd("\uED1E", $"{item.Content}");
+        }
+    }
+
+    private void ApplyAndSaveSubtitleStyle()
+    {
+        var s = _settingsStore.Current;
+        _engine.ApplySubtitleStyle(s.SubtitleFontFamily, s.SubtitleFontSize, s.SubtitleColor, s.SubtitleMarginY, s.SecondarySubtitleScale);
+        _settingsStore.Save();
+    }
+
+    // --- Phase 2: One-Click Built-in GLSL Shaders ---
+    private void CtxShader_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is ToggleMenuFlyoutItem item && item.Tag is string profile)
+        {
+            ApplyGlslShader(profile);
+        }
+    }
+
+    private void ShaderCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isUpdatingVideoControls || !_engine.IsInitialized) return;
+        if (ShaderCombo.SelectedItem is ComboBoxItem item && item.Tag is string profile)
+        {
+            ApplyGlslShader(profile);
+        }
+    }
+
+    private void ApplyGlslShader(string profile)
+    {
+        _engine.ApplyGlslShaderProfile(profile);
+        _settingsStore.Current.ShaderProfile = profile;
+        _settingsStore.Save();
+
+        _isUpdatingVideoControls = true;
+        try
+        {
+            ShaderCombo.SelectedIndex = profile switch
+            {
+                ShaderManager.ProfileAnimeLineArt => 1,
+                ShaderManager.ProfileCinemaCas => 2,
+                ShaderManager.ProfileClarityBoost => 3,
+                _ => 0
+            };
+        }
+        finally
+        {
+            _isUpdatingVideoControls = false;
+        }
+
+        ShowOsd("\uE945", $"Shader: {ShaderManager.GetDisplayName(profile)}");
+    }
+
+    // --- Phase 2: Modern Settings Panel & Persistence ---
+    private void SyncUiFromSettings()
+    {
+        var s = _settingsStore.Current;
+        _isUpdatingSettingsUi = true;
+        _isUpdatingVideoControls = true;
+        try
+        {
+            SetAutoResumeToggle.IsOn = s.AutoResumePlayback;
+            SetAutoFolderToggle.IsOn = s.AutoFolderPlaylist;
+            SetSingleInstanceToggle.IsOn = s.SingleInstanceMode;
+            SetThumbnailsToggle.IsOn = s.SeekbarThumbnailsEnabled;
+
+            SubSizeSlider.Value = s.SubtitleFontSize;
+            SubMarginSlider.Value = s.SubtitleMarginY;
+            SubColorCombo.SelectedIndex = s.SubtitleColor switch
+            {
+                "#FFFFE066" => 1,
+                "#FF7DD3FC" => 2,
+                _ => 0
+            };
+
+            for (int i = 0; i < SetSubFontCombo.Items.Count; i++)
+            {
+                if (SetSubFontCombo.Items[i] is ComboBoxItem ci &&
+                    string.Equals(ci.Tag?.ToString(), s.SubtitleFontFamily, StringComparison.OrdinalIgnoreCase))
+                {
+                    SetSubFontCombo.SelectedIndex = i;
+                    break;
+                }
+            }
+
+            DecodeModeCombo.SelectedIndex = s.DecodeMode switch { "hw" => 1, "sw" => 2, _ => 0 };
+            PresetCombo.SelectedIndex = s.VisualPreset switch
+            {
+                "cinema-hdr" => 1,
+                "anime-crisp" => 2,
+                "vivid" => 3,
+                "low-power" => 4,
+                _ => 0
+            };
+            ShaderCombo.SelectedIndex = s.ShaderProfile switch
+            {
+                ShaderManager.ProfileAnimeLineArt => 1,
+                ShaderManager.ProfileCinemaCas => 2,
+                ShaderManager.ProfileClarityBoost => 3,
+                _ => 0
+            };
+        }
+        finally
+        {
+            _isUpdatingSettingsUi = false;
+            _isUpdatingVideoControls = false;
+        }
+    }
+
+    private void SettingsButton_Click(object sender, RoutedEventArgs e) => ToggleSettingsOverlay();
+    private void CloseSettingsButton_Click(object sender, RoutedEventArgs e) => CloseSettingsOverlay();
+
+    private void ToggleSettingsOverlay()
+    {
+        if (SettingsOverlay.Visibility == Visibility.Visible)
+        {
+            CloseSettingsOverlay();
+        }
+        else
+        {
+            SyncUiFromSettings();
+            SettingsOverlay.Visibility = Visibility.Visible;
+            _oscController.SetDrawerOpen(true, _engine.HasMedia, _engine.IsPaused);
+            ShowChrome(keepVisible: true);
+        }
+    }
+
+    private void CloseSettingsOverlay()
+    {
+        SettingsOverlay.Visibility = Visibility.Collapsed;
+        _oscController.SetDrawerOpen(SideDrawer.Visibility == Visibility.Visible, _engine.HasMedia, _engine.IsPaused);
+        ResetAutoHideTimer();
+    }
+
+    private void SettingsToggle_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingSettingsUi || SetAutoResumeToggle == null || SetAutoFolderToggle == null ||
+            SetSingleInstanceToggle == null || SetThumbnailsToggle == null)
+        {
+            return;
+        }
+        _settingsStore.Current.AutoResumePlayback = SetAutoResumeToggle.IsOn;
+        _settingsStore.Current.AutoFolderPlaylist = SetAutoFolderToggle.IsOn;
+        _settingsStore.Current.SingleInstanceMode = SetSingleInstanceToggle.IsOn;
+        _settingsStore.Current.SeekbarThumbnailsEnabled = SetThumbnailsToggle.IsOn;
+        _settingsStore.Save();
+    }
+
+    private void SettingsSubFont_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isUpdatingSettingsUi) return;
+        if (SetSubFontCombo.SelectedItem is ComboBoxItem item && item.Tag is string font)
+        {
+            _settingsStore.Current.SubtitleFontFamily = font;
+            ApplyAndSaveSubtitleStyle();
+        }
+    }
+
+    private void ResetSettingsButton_Click(object sender, RoutedEventArgs e)
+    {
+        _settingsStore.ResetToDefaults();
+        SyncUiFromSettings();
+        _engine.ApplyPersistedSettings(_settingsStore.Current);
+        ShowOsd("\uE777", "Settings Reset to Defaults");
+    }
+
     // --- Hidden Debug Mode & Crash Diagnostics ---
     private void WelcomeBrandImage_Tapped(object sender, TappedRoutedEventArgs e)
     {
@@ -1857,6 +2218,13 @@ public sealed partial class MainWindow : Window
                     await Task.Delay(140);
                 }
                 ApplyVisualPresetByIndex(0);
+
+                // Switch across all 4 built-in GLSL Shader profiles live on this clip
+                foreach (var sh in new[] { ShaderManager.ProfileAnimeLineArt, ShaderManager.ProfileCinemaCas, ShaderManager.ProfileClarityBoost, ShaderManager.ProfileNone })
+                {
+                    ApplyGlslShader(sh);
+                    await Task.Delay(120);
+                }
 
                 // Switch Aspect ratios & Rotation
                 ApplyAspectByIndex((c % 4) + 1);

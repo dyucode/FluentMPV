@@ -51,12 +51,12 @@ macOS has **IINA** — a gorgeous, native, modern video player built on `libmpv`
 
 ## Features
 
-- **Zero-Copy GPU Bridge (`WGL_NV_DX_interop2` + Cached Interop Buffers)**: Renders `libmpv`'s OpenGL framebuffer directly into a WinUI 3 Direct3D 11 `SwapChainPanel` with Per-Monitor V2 high-DPI scaling and persistent backbuffer/depth caching (zero per-frame VRAM churn). Native XAML Acrylic blur and animations float seamlessly over 4K 60/120fps video without flicker or airspace bugs.
-- **Immersive Borderless Chrome & OS Polish**: Custom transparent titlebar with live video resolution badge (`4K · 3840×2160`), automatic idle chrome & mouse cursor hide after 2.4 seconds, display sleep inhibition during active playback, and `<5ms` Named-Pipe single-instance window reuse when opening files from Explorer.
-- **IINA-Inspired Floating Glass OSC & Picture-in-Picture**: Centered translucent Acrylic capsule with timeline scrubbing, volume boost (up to 150%), quick skip (`-10s` / `+30s`), playback speed menu (`0.5x`–`3.0x`), Picture-in-Picture mini player (`CompactOverlay`, `P`), always-on-top pin, and true fullscreen mode.
-- **Full Right-Click Context Menu & Windows SMTC**: Right-click anywhere on the video for instant track switching (with live active checkmarks), visual presets, aspect ratios, speed, and PiP. Full Windows 11 `SystemMediaTransportControls` integration supports hardware media keys and Windows Volume Flyout metadata.
-- **Glass Side Drawer**: Switch audio & subtitle tracks live, load external `.srt`/`.ass`/`.vtt` subtitles (or drag & drop directly onto the video), fine-tune subtitle delay (`±0.1s`), adjust 5 shader presets & Color EQ, and manage natural-sorted folder playlists.
-- **Smart Playback Defaults**: Hardware decoding (`hwdec=auto-safe`), pitch-corrected speed scaling, auto-resume watch history, fuzzy subtitle matching, `keep-open` on EOF, one-key screenshots (`Pictures\FluentMPV`), and `yt-dlp` network stream URL playback.
+- **Persistent Shared-Texture GPU Bridge (`WGL_NV_DX_interop2` + D3D11 `CopyResource`)**: Renders `libmpv`'s OpenGL framebuffer into a persistent shared D3D11 texture with zero per-frame handle churn, zero per-frame heap allocations, an auto-sleeping VSync loop (~0.2% idle CPU), and ReadyToRun AOT startup (`~190ms` window activation).
+- **Instant Seekbar Hover Thumbnail Previews**: Dedicated low-priority background `libmpv` software worker decodes crisp `224×126` hover video thumbnails with an in-memory LRU cache — smooth IINA/YouTube-style scrubbing with zero impact on main GPU playback.
+- **Built-in One-Click GLSL Shaders & Visual Presets**: Toggle built-in `Anime Crisp LineArt`, `Cinema Adaptive Sharpen (CAS)`, and `HDR Micro-Contrast Clarity` GLSL shaders live, alongside 5 visual presets, aspect ratios, rotation, Color EQ, and live GPU/CPU decoder switching (`Auto` / `Force GPU` / `Force CPU`).
+- **Dual Subtitles & Visual Subtitle Styling**: Display primary + secondary subtitles simultaneously (`secondary-sid`), drag & drop `.srt`/`.ass`/`.vtt` files, fine-tune delay (`±0.1s`), and customize font family, size, vertical position, and color live.
+- **Mini Music Mode (Pure Audio)**: Automatically presents a frosted-glass album card with live audio metadata (`FLAC · 96 kHz · Stereo`) when playing `.mp3`/`.flac`/`.wav`/`.opus` files instead of a blank black screen.
+- **Modern Settings & Native OS Polish**: Persistent JSON settings (`Ctrl+,`), Single-Instance window reuse (`<5ms` Named Pipe), Display Sleep Inhibition, Cursor Auto-Hide, Picture-in-Picture (`CompactOverlay`, `P`), Right-Click Context Menu, Windows 11 SMTC media keys, YouTube-style **Stats for Nerds (`I`)**, and a hidden **Crash Black-Box Debug Mode (`Ctrl+Shift+D`)**.
 
 ---
 
@@ -102,7 +102,7 @@ cd FluentMPV
 # 3. Build & launch directly
 dotnet run --project src\WinUIMpvPlayer\WinUIMpvPlayer.csproj -c Release -r win-x64
 
-# 4. (Optional) Build self-contained Windows Installer (dist\FluentMPV-Setup-0.3.0-x64.exe)
+# 4. (Optional) Build self-contained Windows Installer (dist\FluentMPV-Setup-0.5.0-x64.exe)
 .\scripts\build-installer.ps1
 ```
 
@@ -118,7 +118,10 @@ dotnet run --project src\WinUIMpvPlayer\WinUIMpvPlayer.csproj -c Release -r win-
 | `M` | Toggle Mute |
 | `F` / `Enter` / Double-Click | Toggle Fullscreen |
 | `P` | Toggle Picture-in-Picture Mini Player (`CompactOverlay`) |
-| `Esc` | Close Drawer / Exit PiP or Fullscreen |
+| `I` | Toggle YouTube-style **Stats for Nerds** HUD |
+| `Ctrl+,` | Open FluentMPV Settings |
+| `Ctrl+Shift+D` | Toggle Hidden Developer Debug Mode & Crash Black-Box |
+| `Esc` | Close Settings / Drawer / Exit PiP or Fullscreen |
 | `,` / `.` | Frame Step Backward / Forward |
 | `[` / `]` / `Backspace` | Decrease / Increase / Reset Speed (`1.0x`) |
 | `S` | Save Screenshot (`Pictures\FluentMPV`) |
@@ -136,9 +139,11 @@ We are committed to keeping **FluentMPV** ultra-lightweight while adding the hig
 - [x] **Auto-Resume & Continue Watching History** (remember exact timestamps per file)
 - [x] **Auto-Folder Playlist** (Windows natural sort — `EP2` before `EP10` — auto-queued from sibling files)
 - [x] **One-Click Visual Presets & Video Equalizer** (Cinema HDR BT.2390, Anime Crisp, Vivid, Aspect Ratio, Rotate, Color EQ)
-- [x] **Native OS Polish (`v0.3.0`)**: Single-Instance window reuse (`<5ms` Named Pipe), Display Sleep Inhibition, Cursor Auto-Hide, Picture-in-Picture (`CompactOverlay`), Right-Click Context Menu, and Windows 11 SMTC Media Keys
-- [ ] **Instant Seekbar Thumbnail Previews** (smooth hover previews without slowing playback)
-- [ ] **Dual Subtitles & Custom Subtitle Styling** (size, font, position, secondary track)
+- [x] **Native OS Polish (`v0.3`)**: Single-Instance window reuse, Display Sleep Inhibition, Cursor Auto-Hide, Picture-in-Picture (`CompactOverlay`), Right-Click Context Menu, Windows 11 SMTC, GPU/CPU Decoder Switcher, Stats for Nerds (`I`), and Hidden Debug Crash Black-Box
+- [x] **Instant Seekbar Thumbnail Previews (`v0.5`)** (dedicated async `libmpv` SW worker + LRU cache)
+- [x] **Dual Subtitles & Custom Subtitle Styling (`v0.5`)** (secondary track + font, size, color, position)
+- [x] **Built-in One-Click GLSL Shaders, Mini Music Mode & Persistent Settings (`v0.5`)**
+- [ ] **Open-Source Code Signing (SignPath) & `winget` Package Distribution (`v1.0`)**
 - [ ] **Direct NAS & Cloud Streaming** (WebDAV / SMB / Emby / Jellyfin direct playback)
 - [ ] **Optional Modular AI Subtitle Plugin** (on-demand Whisper/LLM bilingual subtitles without bloating core)
 

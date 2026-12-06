@@ -65,21 +65,25 @@ public partial class App : Application
             return;
         }
 
-        _singleInstance = new SingleInstanceManager();
-        var isPrimary = _singleInstance.TryInitializeAsPrimary(rawArgs, remoteArgs =>
+        var allowSingleInstance = AppSettingsStore.ReadSingleInstancePreference();
+        if (allowSingleInstance)
         {
-            _mainWindow?.DispatcherQueue.TryEnqueue(() =>
+            _singleInstance = new SingleInstanceManager();
+            var isPrimary = _singleInstance.TryInitializeAsPrimary(rawArgs, remoteArgs =>
             {
-                _mainWindow.HandleExternalActivation(remoteArgs);
+                _mainWindow?.DispatcherQueue.TryEnqueue(() =>
+                {
+                    _mainWindow.HandleExternalActivation(remoteArgs);
+                });
             });
-        });
 
-        if (!isPrimary)
-        {
-            AppLogger.Info("Forwarded launch arguments to existing FluentMPV instance. Exiting secondary process.");
-            _singleInstance.Dispose();
-            Environment.Exit(0);
-            return;
+            if (!isPrimary)
+            {
+                AppLogger.Info("Forwarded launch arguments to existing FluentMPV instance. Exiting secondary process.");
+                _singleInstance.Dispose();
+                Environment.Exit(0);
+                return;
+            }
         }
 
         var initialFiles = rawArgs

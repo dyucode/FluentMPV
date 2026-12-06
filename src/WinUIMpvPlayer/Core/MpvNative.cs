@@ -88,7 +88,11 @@ internal static unsafe class MpvNative
         AdvancedControl = 10,
         NextFrameInfo = 11,
         BlockForTargetTime = 12,
-        SkipRendering = 13
+        SkipRendering = 13,
+        SwSize = 17,
+        SwFormat = 18,
+        SwStride = 19,
+        SwPointer = 20
     }
 
     [Flags]

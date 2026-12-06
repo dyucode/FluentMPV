@@ -35,6 +35,9 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
     public string MediaTitle { get; private set; } = string.Empty;
     public HardwareDecodeMode DecodeMode { get; private set; } = HardwareDecodeMode.Auto;
     public string ActiveHwdec { get; private set; } = string.Empty;
+    public string ActiveShaderProfile { get; private set; } = ShaderManager.ProfileNone;
+    public int SecondarySubtitleTrackId { get; private set; }
+    public bool IsAudioOnly { get; private set; }
 
     public event Action? RenderFrameRequested;
     public event Action<bool>? PauseChanged;
@@ -379,8 +382,119 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
     public void SetSubtitleTrack(int trackId)
     {
         if (!IsInitialized) return;
-        MpvNative.SetPropertyString(_mpvHandle, "sid", trackId <= 0 ? "no" : trackId.ToString(CultureInfo.InvariantCulture));
+        SetPropertyAsync("sid", trackId <= 0 ? "no" : trackId.ToString(CultureInfo.InvariantCulture));
         RefreshTracks();
+    }
+
+    public void SetSecondarySubtitleTrack(int trackId)
+    {
+        SecondarySubtitleTrackId = Math.Max(0, trackId);
+        if (!IsInitialized) return;
+        CrashDiagnostics.RecordBreadcrumb("CORE", "INFO", $"SetSecondarySubtitleTrack({SecondarySubtitleTrackId})");
+        SetPropertyAsync("secondary-sid", SecondarySubtitleTrackId <= 0 ? "no" : SecondarySubtitleTrackId.ToString(CultureInfo.InvariantCulture));
+    }
+
+    public void ApplySubtitleStyle(string fontFamily, double fontSize, string colorHex, int marginY, double secondaryScale)
+    {
+        if (!IsInitialized) return;
+        SetPropertyAsync("sub-font", string.IsNullOrWhiteSpace(fontFamily) ? "Microsoft YaHei UI" : fontFamily);
+        SetPropertyAsync("sub-font-size", Math.Clamp(fontSize, 24, 76).ToString("F0", CultureInfo.InvariantCulture));
+        SetPropertyAsync("sub-color", string.IsNullOrWhiteSpace(colorHex) ? "#FFFFFFFF" : colorHex);
+        SetPropertyAsync("sub-margin-y", Math.Clamp(marginY, 8, 140).ToString(CultureInfo.InvariantCulture));
+        // Secondary subtitle sits cleanly near top of viewport
+        SetPropertyAsync("secondary-sub-pos", "8");
+        SetPropertyAsync("sub-scale", "1.0");
+    }
+
+    public void ApplyGlslShaderProfile(string profile)
+    {
+        var normalized = string.IsNullOrWhiteSpace(profile) ? ShaderManager.ProfileNone : profile;
+        ActiveShaderProfile = normalized;
+        if (!IsInitialized) return;
+
+        try
+        {
+            var shaderPath = ShaderManager.EnsureShaderFile(normalized);
+            CrashDiagnostics.RecordBreadcrumb("CORE", "INFO", $"ApplyGlslShaderProfile({normalized})");
+            if (string.IsNullOrEmpty(shaderPath))
+            {
+                MpvNative.CommandAsync(_mpvHandle, 0, "change-list", "glsl-shaders", "clr", "");
+            }
+            else
+            {
+                MpvNative.CommandAsync(_mpvHandle, 0, "change-list", "glsl-shaders", "set", shaderPath);
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error($"ApplyGlslShaderProfile({normalized}) failed", ex);
+        }
+    }
+
+    public void ApplyPersistedSettings(AppSettings settings)
+    {
+        if (!IsInitialized) return;
+        settings.Normalize();
+        SetVolume(settings.DefaultVolume);
+        SetHardwareDecodeMode(PlaybackStatsSnapshot.ParseDecodeModeTag(settings.DecodeMode));
+        ApplyVisualPreset(settings.VisualPreset);
+        ApplyGlslShaderProfile(settings.ShaderProfile);
+        ApplySubtitleStyle(
+            settings.SubtitleFontFamily,
+            settings.SubtitleFontSize,
+            settings.SubtitleColor,
+            settings.SubtitleMarginY,
+            settings.SecondarySubtitleScale);
+    }
+
+    public (bool IsAudioOnly, string Title, string Artist, string Album, string FormatInfo) QueryAudioMetadata(string? fallbackPath)
+    {
+        if (!IsInitialized)
+        {
+            return (false, string.Empty, string.Empty, string.Empty, string.Empty);
+        }
+
+        // Check whether the active file has no real video stream (or only static album art)
+        var vidProp = MpvNative.GetPropertyString(_mpvHandle, "vid");
+        bool hasVideoStream = !string.IsNullOrWhiteSpace(vidProp) &&
+                              !string.Equals(vidProp, "no", StringComparison.OrdinalIgnoreCase);
+
+        var ext = string.IsNullOrWhiteSpace(fallbackPath) ? "" : Path.GetExtension(fallbackPath);
+        bool isAudioExt = ext.Equals(".mp3", StringComparison.OrdinalIgnoreCase) ||
+                          ext.Equals(".flac", StringComparison.OrdinalIgnoreCase) ||
+                          ext.Equals(".wav", StringComparison.OrdinalIgnoreCase) ||
+                          ext.Equals(".aac", StringComparison.OrdinalIgnoreCase) ||
+                          ext.Equals(".ogg", StringComparison.OrdinalIgnoreCase) ||
+                          ext.Equals(".m4a", StringComparison.OrdinalIgnoreCase) ||
+                          ext.Equals(".opus", StringComparison.OrdinalIgnoreCase);
+
+        IsAudioOnly = isAudioExt || (!hasVideoStream && VideoWidth <= 0);
+
+        var title = MpvNative.GetPropertyString(_mpvHandle, "metadata/by-key/title");
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            title = !string.IsNullOrWhiteSpace(MediaTitle)
+                ? MediaTitle
+                : (string.IsNullOrWhiteSpace(fallbackPath) ? "Audio Track" : Path.GetFileNameWithoutExtension(fallbackPath));
+        }
+
+        var artist = MpvNative.GetPropertyString(_mpvHandle, "metadata/by-key/artist")
+                     ?? MpvNative.GetPropertyString(_mpvHandle, "metadata/by-key/album_artist")
+                     ?? "Unknown Artist";
+        var album = MpvNative.GetPropertyString(_mpvHandle, "metadata/by-key/album") ?? string.Empty;
+
+        var codec = (MpvNative.GetPropertyString(_mpvHandle, "audio-codec-name") ?? "").ToUpperInvariant();
+        var sr = GetPropertyDouble("audio-params/samplerate");
+        var ch = (int)GetPropertyInt64("audio-params/channel-count");
+        var bitrate = GetPropertyDouble("audio-bitrate");
+
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(codec)) parts.Add(codec);
+        if (sr > 0) parts.Add($"{sr / 1000.0:0.#} kHz");
+        if (ch > 0) parts.Add(ch == 2 ? "Stereo" : ch == 1 ? "Mono" : $"{ch}ch");
+        if (bitrate > 1000) parts.Add(PlaybackStatsSnapshot.FormatBitrate(bitrate));
+
+        return (IsAudioOnly, title, artist, album, string.Join(" · ", parts));
     }
 
     public void AddExternalSubtitle(string subtitlePath)

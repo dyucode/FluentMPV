@@ -370,3 +370,140 @@ public sealed class CrashDiagnosticsTests
         }
     }
 }
+
+public sealed class Phase2FeaturesTests
+{
+    [Fact]
+    public void AppSettingsStore_PersistsNormalizesAndResetsCleanly()
+    {
+        var tempFile = Path.Combine(Path.GetTempPath(), $"fluentmpv_settings_{Guid.NewGuid():N}.json");
+        try
+        {
+            var store = new AppSettingsStore(tempFile);
+            store.Current.DefaultVolume = 180; // should clamp to 150
+            store.Current.DecodeMode = "sw";
+            store.Current.ShaderProfile = ShaderManager.ProfileAnimeLineArt;
+            store.Current.SubtitleFontSize = 56;
+            store.Current.SingleInstanceMode = false;
+            store.Save();
+
+            var reloaded = new AppSettingsStore(tempFile);
+            Assert.Equal(150, reloaded.Current.DefaultVolume);
+            Assert.Equal("sw", reloaded.Current.DecodeMode);
+            Assert.Equal(ShaderManager.ProfileAnimeLineArt, reloaded.Current.ShaderProfile);
+            Assert.Equal(56, reloaded.Current.SubtitleFontSize);
+            Assert.False(reloaded.Current.SingleInstanceMode);
+            Assert.False(AppSettingsStore.ReadSingleInstancePreference(tempFile));
+
+            reloaded.ResetToDefaults();
+            Assert.Equal(100, reloaded.Current.DefaultVolume);
+            Assert.Equal("auto", reloaded.Current.DecodeMode);
+            Assert.Equal(ShaderManager.ProfileNone, reloaded.Current.ShaderProfile);
+            Assert.True(reloaded.Current.SingleInstanceMode);
+        }
+        finally
+        {
+            if (File.Exists(tempFile)) File.Delete(tempFile);
+        }
+    }
+
+    [Fact]
+    public void ShaderManager_GeneratesValidGlslHookFiles()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"fluentmpv_shaders_{Guid.NewGuid():N}");
+        try
+        {
+            Assert.Null(ShaderManager.EnsureShaderFile(ShaderManager.ProfileNone, tempDir));
+
+            foreach (var profile in new[] { ShaderManager.ProfileAnimeLineArt, ShaderManager.ProfileCinemaCas, ShaderManager.ProfileClarityBoost })
+            {
+                var path = ShaderManager.EnsureShaderFile(profile, tempDir);
+                Assert.NotNull(path);
+                Assert.True(File.Exists(path));
+                var content = File.ReadAllText(path!);
+                Assert.Contains("//!HOOK MAIN", content);
+                Assert.Contains("vec4 hook()", content);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void SeekbarThumbnailService_QuantizesAndFiltersUrlsCorrectly()
+    {
+        Assert.Equal(0, SeekbarThumbnailService.QuantizeSeconds(-5));
+        Assert.Equal(0, SeekbarThumbnailService.QuantizeSeconds(double.NaN));
+        Assert.Equal(14, SeekbarThumbnailService.QuantizeSeconds(14.8));
+        Assert.Equal(14, SeekbarThumbnailService.QuantizeSeconds(15.6));
+        Assert.Equal(16, SeekbarThumbnailService.QuantizeSeconds(16.1));
+
+        Assert.False(SeekbarThumbnailService.CanGenerateForPath("https://example.com/stream.m3u8"));
+        Assert.False(SeekbarThumbnailService.CanGenerateForPath("av://lavfi:testsrc2"));
+        Assert.False(SeekbarThumbnailService.CanGenerateForPath(@"Z:\nonexistent\video.mp4"));
+    }
+
+    [Fact]
+    public void SeekbarThumbnailService_DecodesRealLocalVideoThumbnail()
+    {
+        var dllPath = Path.Combine(AppContext.BaseDirectory, "libmpv-2.dll");
+        var sampleClip = @"D:\Projects\winui-mpv-player\tests\media\clip01_h264_1080p60.mp4";
+        if (!File.Exists(dllPath) || !File.Exists(sampleClip))
+        {
+            return;
+        }
+
+        using var svc = new SeekbarThumbnailService();
+        using var ready = new ManualResetEventSlim(false);
+        ThumbnailFrame? decoded = null;
+        svc.ThumbnailReady += frame =>
+        {
+            decoded = frame;
+            ready.Set();
+        };
+
+        Assert.Null(svc.RequestThumbnail(sampleClip, 3.2));
+        Assert.True(ready.Wait(TimeSpan.FromSeconds(5)), "Background libmpv thumbnail worker should decode frame within 5s.");
+        Assert.NotNull(decoded);
+        Assert.Equal(SeekbarThumbnailService.ThumbWidth, decoded!.Width);
+        Assert.Equal(SeekbarThumbnailService.ThumbHeight, decoded.Height);
+        Assert.Equal(SeekbarThumbnailService.ThumbWidth * SeekbarThumbnailService.ThumbHeight * 4, decoded.BgraPixels.Length);
+        Assert.Contains(decoded.BgraPixels, b => b != 0 && b != 0xFF); // Non-blank real decoded pixels
+
+        // Second call for same 2s bucket must hit RAM LRU cache immediately
+        var cached = svc.RequestThumbnail(sampleClip, 3.5);
+        Assert.NotNull(cached);
+        Assert.Equal(decoded.BucketSeconds, cached!.BucketSeconds);
+    }
+
+    [Fact]
+    public void LiveGlslShadersAndDualSubtitles_WorkOnRealLibmpvWithoutCrash()
+    {
+        var dllPath = Path.Combine(AppContext.BaseDirectory, "libmpv-2.dll");
+        if (!File.Exists(dllPath))
+        {
+            return;
+        }
+
+        using var engine = new MpvPlayerEngine();
+        engine.Initialize();
+        engine.LoadFile("av://lavfi:testsrc2=size=640x360:rate=30:duration=10");
+        Thread.Sleep(200);
+
+        engine.ApplySubtitleStyle("Microsoft YaHei UI", 48, "#FFFFE066", 42, 0.85);
+        engine.SetSecondarySubtitleTrack(1);
+        Assert.Equal(1, engine.SecondarySubtitleTrackId);
+        engine.SetSecondarySubtitleTrack(0);
+
+        foreach (var profile in new[] { ShaderManager.ProfileAnimeLineArt, ShaderManager.ProfileCinemaCas, ShaderManager.ProfileClarityBoost, ShaderManager.ProfileNone })
+        {
+            engine.ApplyGlslShaderProfile(profile);
+            Assert.Equal(profile, engine.ActiveShaderProfile);
+            Thread.Sleep(30);
+        }
+
+        Assert.True(engine.IsInitialized);
+    }
+}
