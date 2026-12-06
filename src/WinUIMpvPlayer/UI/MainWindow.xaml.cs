@@ -38,11 +38,15 @@ public sealed partial class MainWindow : Window
     private readonly ObservableCollection<PlaylistEntry> _playlist = new();
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _autoHideTimer;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _cursorWakeTimer;
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _statsTimer;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _osdTimer;
 
     private AppWindow? _appWindow;
     private nint _hwnd;
     private SystemMediaTransportControls? _smtc;
+    private bool _isStatsForNerdsVisible;
+    private TimeSpan _lastCpuTime;
+    private DateTimeOffset _lastCpuSampleUtc = DateTimeOffset.MinValue;
     private IReadOnlyList<TrackItem> _cachedAudioTracks = Array.Empty<TrackItem>();
     private IReadOnlyList<TrackItem> _cachedSubTracks = Array.Empty<TrackItem>();
     private int _currentPlaylistIndex = -1;
@@ -81,6 +85,12 @@ public sealed partial class MainWindow : Window
         _cursorWakeTimer.Interval = TimeSpan.FromMilliseconds(120);
         _cursorWakeTimer.IsRepeating = true;
         _cursorWakeTimer.Tick += (_, _) => PollCursorForOscWake();
+
+        // Stats for Nerds live telemetry timer (only runs while overlay is visible -> 0% overhead when closed)
+        _statsTimer = DispatcherQueue.CreateTimer();
+        _statsTimer.Interval = TimeSpan.FromMilliseconds(500);
+        _statsTimer.IsRepeating = true;
+        _statsTimer.Tick += (_, _) => RefreshStatsForNerds();
 
         _osdTimer = DispatcherQueue.CreateTimer();
         _osdTimer.Interval = TimeSpan.FromSeconds(1.25);
@@ -245,6 +255,7 @@ public sealed partial class MainWindow : Window
     private void MainWindow_Closed(object sender, WindowEventArgs args)
     {
         _cursorWakeTimer.Stop();
+        _statsTimer.Stop();
         SystemIntegration.SetCursorHidden(false);
         SystemIntegration.SetKeepDisplayAwake(false);
         SaveCurrentHistory(force: true);
@@ -878,6 +889,11 @@ public sealed partial class MainWindow : Window
                 e.Handled = true;
                 break;
 
+            case VirtualKey.I:
+                ToggleStatsForNerds();
+                e.Handled = true;
+                break;
+
             case VirtualKey.Escape:
                 if (SideDrawer.Visibility == Visibility.Visible)
                 {
@@ -1157,6 +1173,10 @@ public sealed partial class MainWindow : Window
 
         CtxPlayPauseItem.Text = _engine.IsPaused ? "Play (Space)" : "Pause (Space)";
         CtxPlayPauseItem.IsEnabled = _engine.HasMedia;
+        CtxStatsForNerdsItem.IsChecked = _isStatsForNerdsVisible;
+        CtxDecodeAutoItem.IsChecked = _engine.DecodeMode == HardwareDecodeMode.Auto;
+        CtxDecodeHwItem.IsChecked = _engine.DecodeMode == HardwareDecodeMode.ForceHardware;
+        CtxDecodeSwItem.IsChecked = _engine.DecodeMode == HardwareDecodeMode.ForceSoftware;
 
         CtxAudioSubMenu.Items.Clear();
         if (_cachedAudioTracks.Count == 0)
@@ -1234,6 +1254,124 @@ public sealed partial class MainWindow : Window
         if (sender is MenuFlyoutItem mi && int.TryParse(mi.Tag?.ToString(), out int idx) && idx >= 0 && idx < AspectCombo.Items.Count)
         {
             AspectCombo.SelectedIndex = idx;
+        }
+    }
+
+    private void CtxDecodeMode_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is ToggleMenuFlyoutItem item && item.Tag is string tag)
+        {
+            ApplyDecodeMode(PlaybackStatsSnapshot.ParseDecodeModeTag(tag));
+        }
+    }
+
+    private void DecodeModeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isUpdatingVideoControls || !_engine.IsInitialized) return;
+        if (DecodeModeCombo.SelectedItem is ComboBoxItem item && item.Tag is string tag)
+        {
+            ApplyDecodeMode(PlaybackStatsSnapshot.ParseDecodeModeTag(tag));
+        }
+    }
+
+    private void ApplyDecodeMode(HardwareDecodeMode mode)
+    {
+        _engine.SetHardwareDecodeMode(mode);
+
+        _isUpdatingVideoControls = true;
+        DecodeModeCombo.SelectedIndex = mode switch
+        {
+            HardwareDecodeMode.ForceHardware => 1,
+            HardwareDecodeMode.ForceSoftware => 2,
+            _ => 0
+        };
+        _isUpdatingVideoControls = false;
+
+        var label = mode switch
+        {
+            HardwareDecodeMode.ForceHardware => "Decoder: Force GPU Hardware",
+            HardwareDecodeMode.ForceSoftware => "Decoder: Force CPU Software",
+            _ => "Decoder: Auto (GPU + Fallback)"
+        };
+        ShowOsd("\uE950", label);
+        if (_isStatsForNerdsVisible)
+        {
+            RefreshStatsForNerds();
+        }
+    }
+
+    private void StatsForNerdsMenu_Click(object sender, RoutedEventArgs e) => ToggleStatsForNerds();
+    private void CloseStatsForNerds_Click(object sender, RoutedEventArgs e) => ToggleStatsForNerds(forceVisible: false);
+
+    private void ToggleStatsForNerds(bool? forceVisible = null)
+    {
+        _isStatsForNerdsVisible = forceVisible ?? !_isStatsForNerdsVisible;
+        StatsForNerdsOverlay.Visibility = _isStatsForNerdsVisible ? Visibility.Visible : Visibility.Collapsed;
+
+        if (_isStatsForNerdsVisible)
+        {
+            _lastCpuSampleUtc = DateTimeOffset.MinValue;
+            RefreshStatsForNerds();
+            _statsTimer.Start();
+            ShowOsd("\uE9D9", "Stats for Nerds: On");
+        }
+        else
+        {
+            _statsTimer.Stop();
+            ShowOsd("\uE9D9", "Stats for Nerds: Off");
+        }
+    }
+
+    private void RefreshStatsForNerds()
+    {
+        if (!_isStatsForNerdsVisible)
+        {
+            _statsTimer.Stop();
+            return;
+        }
+
+        double cpuPct = 0;
+        double ramMB = 0;
+        try
+        {
+            using var proc = System.Diagnostics.Process.GetCurrentProcess();
+            ramMB = proc.WorkingSet64 / (1024.0 * 1024.0);
+            var nowUtc = DateTimeOffset.UtcNow;
+            var curCpu = proc.TotalProcessorTime;
+            if (_lastCpuSampleUtc != DateTimeOffset.MinValue)
+            {
+                var wallMs = (nowUtc - _lastCpuSampleUtc).TotalMilliseconds;
+                if (wallMs > 50)
+                {
+                    var cpuMs = (curCpu - _lastCpuTime).TotalMilliseconds;
+                    cpuPct = Math.Clamp(cpuMs / (wallMs * Environment.ProcessorCount) * 100.0, 0, 100);
+                }
+            }
+            _lastCpuSampleUtc = nowUtc;
+            _lastCpuTime = curCpu;
+        }
+        catch
+        {
+            // Ignore transient process query failures
+        }
+
+        var stats = _engine.GetStatsSnapshot(cpuPct, ramMB);
+        NerdDecoderText.Text = stats.DecoderDisplayText;
+        NerdDecoderText.Foreground = new SolidColorBrush(
+            stats.IsHardwareDecoding
+                ? Windows.UI.Color.FromArgb(255, 74, 222, 128)   // Emerald green for active GPU HW decode
+                : Windows.UI.Color.FromArgb(255, 251, 191, 36)); // Warm amber for CPU SW decode
+        NerdResFpsText.Text = stats.ResolutionAndFpsText;
+        NerdVideoCodecText.Text = stats.VideoCodecLine;
+        NerdAudioCodecText.Text = stats.AudioCodecLine;
+        NerdColorText.Text = stats.ColorFormatLine;
+        NerdDropSyncText.Text = stats.DroppedAndSyncLine;
+        NerdCacheText.Text = stats.CacheLine;
+        NerdPerfText.Text = stats.SystemPerfLine;
+
+        if (_engine.VideoWidth > 0 && _engine.VideoHeight > 0)
+        {
+            EngineInfoText.Text = $"libmpv · {_engine.VideoWidth}×{_engine.VideoHeight} · {stats.DecoderDisplayText}";
         }
     }
 

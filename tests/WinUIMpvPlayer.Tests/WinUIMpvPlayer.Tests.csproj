@@ -24,6 +24,7 @@
     <Compile Include="..\..\src\WinUIMpvPlayer\Core\MpvPlayerEngine.cs" Link="Core\MpvPlayerEngine.cs" />
     <Compile Include="..\..\src\WinUIMpvPlayer\Core\OscVisibilityController.cs" Link="Core\OscVisibilityController.cs" />
     <Compile Include="..\..\src\WinUIMpvPlayer\Core\PlaybackSeekController.cs" Link="Core\PlaybackSeekController.cs" />
+    <Compile Include="..\..\src\WinUIMpvPlayer\Core\PlaybackStatsSnapshot.cs" Link="Core\PlaybackStatsSnapshot.cs" />
     <Compile Include="..\..\src\WinUIMpvPlayer\Core\TrackItem.cs" Link="Core\TrackItem.cs" />
     <Compile Include="..\..\src\WinUIMpvPlayer\Core\WatchHistoryStore.cs" Link="Core\WatchHistoryStore.cs" />
   </ItemGroup>

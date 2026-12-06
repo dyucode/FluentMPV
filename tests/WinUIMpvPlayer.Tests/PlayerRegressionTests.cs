@@ -197,4 +197,81 @@ public sealed class MpvEngineStabilityTests
 
         Assert.True(engine.IsInitialized);
     }
+
+    [Fact]
+    public void LiveDecoderSwitchAndStatsSnapshot_WorksWithoutCrash()
+    {
+        var dllPath = Path.Combine(AppContext.BaseDirectory, "libmpv-2.dll");
+        if (!File.Exists(dllPath))
+        {
+            return;
+        }
+
+        using var engine = new MpvPlayerEngine();
+        engine.Initialize();
+        engine.LoadFile("av://lavfi:testsrc2=size=640x360:rate=30:duration=10");
+        Thread.Sleep(200);
+
+        engine.SetHardwareDecodeMode(HardwareDecodeMode.ForceSoftware);
+        Assert.Equal(HardwareDecodeMode.ForceSoftware, engine.DecodeMode);
+
+        engine.SetHardwareDecodeMode(HardwareDecodeMode.ForceHardware);
+        Assert.Equal(HardwareDecodeMode.ForceHardware, engine.DecodeMode);
+
+        engine.SetHardwareDecodeMode(HardwareDecodeMode.Auto);
+        var snap = engine.GetStatsSnapshot(processCpuPercent: 1.5, processMemoryMB: 210.4);
+        Assert.Equal(HardwareDecodeMode.Auto, snap.ConfiguredDecodeMode);
+        Assert.Contains("CPU 1.5%", snap.SystemPerfLine);
+    }
+}
+
+public sealed class StatsForNerdsAndDecodeModeTests
+{
+    [Fact]
+    public void DecodeModeMapping_ProducesExpectedMpvOptions()
+    {
+        Assert.Equal("auto-copy", PlaybackStatsSnapshot.MapDecodeModeToMpvOption(HardwareDecodeMode.Auto));
+        Assert.Equal("d3d11va-copy,nvdec-copy,auto-copy", PlaybackStatsSnapshot.MapDecodeModeToMpvOption(HardwareDecodeMode.ForceHardware));
+        Assert.Equal("no", PlaybackStatsSnapshot.MapDecodeModeToMpvOption(HardwareDecodeMode.ForceSoftware));
+
+        Assert.Equal(HardwareDecodeMode.Auto, PlaybackStatsSnapshot.ParseDecodeModeTag("auto"));
+        Assert.Equal(HardwareDecodeMode.ForceHardware, PlaybackStatsSnapshot.ParseDecodeModeTag("hw"));
+        Assert.Equal(HardwareDecodeMode.ForceSoftware, PlaybackStatsSnapshot.ParseDecodeModeTag("sw"));
+    }
+
+    [Fact]
+    public void StatsSnapshot_FormatsHardwareAndSoftwareTelemetryClearly()
+    {
+        var hwSnap = new PlaybackStatsSnapshot
+        {
+            VideoCodec = "hevc",
+            VideoWidth = 3840,
+            VideoHeight = 2160,
+            ContainerFps = 60,
+            EstimatedFps = 59.94,
+            HwdecCurrent = "d3d11va-copy",
+            VideoBitrateBps = 18_500_000,
+            AudioCodec = "aac",
+            AudioSampleRateHz = 48000,
+            AudioChannels = 2,
+            PixelFormat = "p010",
+            ColorPrimaries = "bt.2020",
+            DroppedFrames = 0,
+            AvSyncSeconds = 0.001,
+            CacheAheadSeconds = 15.4,
+            ProcessCpuPercent = 1.2,
+            ProcessMemoryMB = 320.5
+        };
+
+        Assert.True(hwSnap.IsHardwareDecoding);
+        Assert.Equal("HW · d3d11va-copy (GPU)", hwSnap.DecoderDisplayText);
+        Assert.Contains("3840×2160", hwSnap.ResolutionAndFpsText);
+        Assert.Contains("HEVC · 18.50 Mbps", hwSnap.VideoCodecLine);
+        Assert.Contains("AAC · 48 kHz (2ch)", hwSnap.AudioCodecLine);
+        Assert.Equal("p010 / bt.2020", hwSnap.ColorFormatLine);
+
+        var swSnap = new PlaybackStatsSnapshot { HwdecCurrent = "no" };
+        Assert.False(swSnap.IsHardwareDecoding);
+        Assert.Equal("SW · CPU (FFmpeg)", swSnap.DecoderDisplayText);
+    }
 }

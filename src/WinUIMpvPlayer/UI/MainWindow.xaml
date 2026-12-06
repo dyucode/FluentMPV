@@ -73,6 +73,12 @@
                         <MenuFlyoutItem Text="2.0x" Click="SpeedMenu_Click" Tag="2.0" />
                         <MenuFlyoutItem Text="3.0x" Click="SpeedMenu_Click" Tag="3.0" />
                     </MenuFlyoutSubItem>
+                    <MenuFlyoutSubItem Text="Hardware Decoding">
+                        <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE950;" /></MenuFlyoutSubItem.Icon>
+                        <ToggleMenuFlyoutItem x:Name="CtxDecodeAutoItem" Text="Auto (GPU + Fallback)" IsChecked="True" Click="CtxDecodeMode_Click" Tag="auto" />
+                        <ToggleMenuFlyoutItem x:Name="CtxDecodeHwItem" Text="Force GPU Hardware" Click="CtxDecodeMode_Click" Tag="hw" />
+                        <ToggleMenuFlyoutItem x:Name="CtxDecodeSwItem" Text="Force CPU Software" Click="CtxDecodeMode_Click" Tag="sw" />
+                    </MenuFlyoutSubItem>
                     <MenuFlyoutSeparator />
                     <MenuFlyoutItem Text="Picture-in-Picture Mini Mode (P)" Click="PipButton_Click">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A7;" /></MenuFlyoutItem.Icon>
@@ -86,6 +92,10 @@
                     <MenuFlyoutItem Text="Save Screenshot (S)" Click="ScreenshotButton_Click">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE722;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
+                    <MenuFlyoutSeparator />
+                    <ToggleMenuFlyoutItem x:Name="CtxStatsForNerdsItem" Text="Stats for Nerds (I)" Click="StatsForNerdsMenu_Click">
+                        <ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE9D9;" /></ToggleMenuFlyoutItem.Icon>
+                    </ToggleMenuFlyoutItem>
                 </MenuFlyout>
             </rendering:MpvVideoView.ContextFlyout>
         </rendering:MpvVideoView>
@@ -259,6 +269,88 @@
             <StackPanel Orientation="Horizontal" Spacing="8">
                 <FontIcon x:Name="OsdIcon" Glyph="&#xE767;" FontSize="14" Foreground="#E6FFFFFF" />
                 <TextBlock x:Name="OsdText" Text="" FontSize="13" FontWeight="Medium" Foreground="#F4FFFFFF" />
+            </StackPanel>
+        </Border>
+
+        <!-- Layer 4b: YouTube-style "Stats for Nerds" Floating Telemetry HUD (Toggle with 'I' or Right-Click) -->
+        <Border
+            x:Name="StatsForNerdsOverlay"
+            HorizontalAlignment="Left"
+            VerticalAlignment="Top"
+            Margin="18,54,0,0"
+            Width="380"
+            Padding="14,11"
+            CornerRadius="12"
+            Background="#DC0B0D14"
+            BorderBrush="#28FFFFFF"
+            BorderThickness="1"
+            Visibility="Collapsed">
+            <StackPanel Spacing="6">
+                <Grid>
+                    <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                        <FontIcon Glyph="&#xE9D9;" FontSize="12" Foreground="#60A5FA" />
+                        <TextBlock Text="STATS FOR NERDS" FontSize="11" FontWeight="SemiBold" Foreground="#F0FFFFFF" CharacterSpacing="60" />
+                    </StackPanel>
+                    <Button
+                        HorizontalAlignment="Right"
+                        Click="CloseStatsForNerds_Click"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        Padding="4"
+                        MinWidth="22"
+                        MinHeight="22"
+                        CornerRadius="6"
+                        ToolTipService.ToolTip="Close (I)">
+                        <FontIcon Glyph="&#xE711;" FontSize="10" Foreground="#AAFFFFFF" />
+                    </Button>
+                </Grid>
+
+                <Border Height="1" Background="#1AFFFFFF" />
+
+                <Grid RowSpacing="4" ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="96" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <TextBlock Grid.Row="0" Grid.Column="0" Text="Decoder" FontSize="11" Foreground="#88FFFFFF" />
+                    <TextBlock x:Name="NerdDecoderText" Grid.Row="0" Grid.Column="1" Text="—" FontSize="11" FontWeight="SemiBold" FontFamily="Cascadia Mono, Consolas" Foreground="#4ADE80" TextTrimming="CharacterEllipsis" />
+
+                    <TextBlock Grid.Row="1" Grid.Column="0" Text="Viewport / FPS" FontSize="11" Foreground="#88FFFFFF" />
+                    <TextBlock x:Name="NerdResFpsText" Grid.Row="1" Grid.Column="1" Text="—" FontSize="11" FontFamily="Cascadia Mono, Consolas" Foreground="#E8FFFFFF" TextTrimming="CharacterEllipsis" />
+
+                    <TextBlock Grid.Row="2" Grid.Column="0" Text="Video Codec" FontSize="11" Foreground="#88FFFFFF" />
+                    <TextBlock x:Name="NerdVideoCodecText" Grid.Row="2" Grid.Column="1" Text="—" FontSize="11" FontFamily="Cascadia Mono, Consolas" Foreground="#E8FFFFFF" TextTrimming="CharacterEllipsis" />
+
+                    <TextBlock Grid.Row="3" Grid.Column="0" Text="Audio" FontSize="11" Foreground="#88FFFFFF" />
+                    <TextBlock x:Name="NerdAudioCodecText" Grid.Row="3" Grid.Column="1" Text="—" FontSize="11" FontFamily="Cascadia Mono, Consolas" Foreground="#E8FFFFFF" TextTrimming="CharacterEllipsis" />
+
+                    <TextBlock Grid.Row="4" Grid.Column="0" Text="Color / Format" FontSize="11" Foreground="#88FFFFFF" />
+                    <TextBlock x:Name="NerdColorText" Grid.Row="4" Grid.Column="1" Text="—" FontSize="11" FontFamily="Cascadia Mono, Consolas" Foreground="#E8FFFFFF" TextTrimming="CharacterEllipsis" />
+
+                    <TextBlock Grid.Row="5" Grid.Column="0" Text="Dropped / Sync" FontSize="11" Foreground="#88FFFFFF" />
+                    <TextBlock x:Name="NerdDropSyncText" Grid.Row="5" Grid.Column="1" Text="—" FontSize="11" FontFamily="Cascadia Mono, Consolas" Foreground="#E8FFFFFF" TextTrimming="CharacterEllipsis" />
+
+                    <TextBlock Grid.Row="6" Grid.Column="0" Text="RAM Cache" FontSize="11" Foreground="#88FFFFFF" />
+                    <TextBlock x:Name="NerdCacheText" Grid.Row="6" Grid.Column="1" Text="—" FontSize="11" FontFamily="Cascadia Mono, Consolas" Foreground="#E8FFFFFF" TextTrimming="CharacterEllipsis" />
+
+                    <TextBlock Grid.Row="7" Grid.Column="0" Text="Process Perf" FontSize="11" Foreground="#88FFFFFF" />
+                    <TextBlock x:Name="NerdPerfText" Grid.Row="7" Grid.Column="1" Text="—" FontSize="11" FontFamily="Cascadia Mono, Consolas" Foreground="#93C5FD" TextTrimming="CharacterEllipsis" />
+
+                    <TextBlock Grid.Row="8" Grid.Column="0" Text="GPU Bridge" FontSize="11" Foreground="#88FFFFFF" />
+                    <TextBlock Grid.Row="8" Grid.Column="1" Text="WGL_NV_DX_interop2 + D3D11 Copy" FontSize="11" FontFamily="Cascadia Mono, Consolas" Foreground="#B8FFFFFF" TextTrimming="CharacterEllipsis" />
+                </Grid>
             </StackPanel>
         </Border>
 
@@ -665,6 +757,25 @@
                 <!-- Tab 2: Video Presets & Color Adjustments -->
                 <ScrollViewer x:Name="VideoPanel" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                     <StackPanel Spacing="14">
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="HARDWARE / SOFTWARE DECODING" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
+                            <ComboBox
+                                x:Name="DecodeModeCombo"
+                                HorizontalAlignment="Stretch"
+                                SelectedIndex="0"
+                                SelectionChanged="DecodeModeCombo_SelectionChanged">
+                                <ComboBoxItem Content="Auto (GPU + Fallback)" Tag="auto" />
+                                <ComboBoxItem Content="Force GPU Hardware (D3D11VA / NVDEC)" Tag="hw" />
+                                <ComboBoxItem Content="Force CPU Software (FFmpeg)" Tag="sw" />
+                            </ComboBox>
+                            <Button HorizontalAlignment="Stretch" Click="StatsForNerdsMenu_Click" CornerRadius="8">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon Glyph="&#xE9D9;" FontSize="13" />
+                                    <TextBlock Text="Toggle Stats for Nerds (I)" FontSize="12" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+
                         <StackPanel Spacing="6">
                             <TextBlock Text="QUALITY &amp; SHADER PRESET" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
                             <ComboBox

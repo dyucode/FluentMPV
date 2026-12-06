@@ -33,6 +33,8 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
     public int VideoWidth { get; private set; }
     public int VideoHeight { get; private set; }
     public string MediaTitle { get; private set; } = string.Empty;
+    public HardwareDecodeMode DecodeMode { get; private set; } = HardwareDecodeMode.Auto;
+    public string ActiveHwdec { get; private set; } = string.Empty;
 
     public event Action? RenderFrameRequested;
     public event Action<bool>? PauseChanged;
@@ -455,6 +457,80 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
         if (!IsInitialized) return;
         var norm = ((degrees % 360) + 360) % 360;
         MpvNative.SetPropertyString(_mpvHandle, "video-rotate", norm.ToString(CultureInfo.InvariantCulture));
+    }
+
+    public void SetHardwareDecodeMode(HardwareDecodeMode mode)
+    {
+        DecodeMode = mode;
+        if (!IsInitialized) return;
+        var mpvOpt = PlaybackStatsSnapshot.MapDecodeModeToMpvOption(mode);
+        MpvNative.SetPropertyString(_mpvHandle, "hwdec", mpvOpt);
+        ActiveHwdec = MpvNative.GetPropertyString(_mpvHandle, "hwdec-current") ?? string.Empty;
+    }
+
+    public PlaybackStatsSnapshot GetStatsSnapshot(double processCpuPercent, double processMemoryMB)
+    {
+        if (!IsInitialized)
+        {
+            return new PlaybackStatsSnapshot
+            {
+                ConfiguredDecodeMode = DecodeMode,
+                ProcessCpuPercent = processCpuPercent,
+                ProcessMemoryMB = processMemoryMB
+            };
+        }
+
+        var hwdecNow = MpvNative.GetPropertyString(_mpvHandle, "hwdec-current") ?? string.Empty;
+        ActiveHwdec = hwdecNow;
+
+        return new PlaybackStatsSnapshot
+        {
+            FileName = MpvNative.GetPropertyString(_mpvHandle, "filename") ?? MediaTitle,
+            FileFormat = MpvNative.GetPropertyString(_mpvHandle, "file-format") ?? string.Empty,
+            VideoCodec = MpvNative.GetPropertyString(_mpvHandle, "video-codec") ??
+                         MpvNative.GetPropertyString(_mpvHandle, "video-format") ?? string.Empty,
+            AudioCodec = MpvNative.GetPropertyString(_mpvHandle, "audio-codec-name") ?? string.Empty,
+            VideoWidth = VideoWidth,
+            VideoHeight = VideoHeight,
+            ContainerFps = GetPropertyDouble("container-fps"),
+            EstimatedFps = GetPropertyDouble("estimated-vf-fps"),
+            HwdecCurrent = hwdecNow,
+            ConfiguredDecodeMode = DecodeMode,
+            PixelFormat = MpvNative.GetPropertyString(_mpvHandle, "video-params/hw-pixelformat") ??
+                          MpvNative.GetPropertyString(_mpvHandle, "video-params/pixelformat") ?? string.Empty,
+            ColorPrimaries = MpvNative.GetPropertyString(_mpvHandle, "video-params/primaries") ?? string.Empty,
+            VideoBitrateBps = GetPropertyDouble("video-bitrate"),
+            AudioSampleRateHz = GetPropertyDouble("audio-params/samplerate"),
+            AudioChannels = (int)GetPropertyInt64("audio-params/channel-count"),
+            DroppedFrames = GetPropertyInt64("frame-drop-count") + GetPropertyInt64("decoder-frame-drop-count"),
+            AvSyncSeconds = GetPropertyDouble("avsync"),
+            CacheAheadSeconds = GetPropertyDouble("demuxer-cache-duration"),
+            ProcessCpuPercent = processCpuPercent,
+            ProcessMemoryMB = processMemoryMB
+        };
+    }
+
+    private double GetPropertyDouble(string name)
+    {
+        var n = MpvNative.ToUtf8Bytes(name);
+        double val = 0;
+        fixed (byte* np = n)
+        {
+            return MpvNative.mpv_get_property(_mpvHandle, np, MpvNative.MpvFormat.Double, &val) >= 0 &&
+                   !double.IsNaN(val) && !double.IsInfinity(val)
+                ? val
+                : 0;
+        }
+    }
+
+    private long GetPropertyInt64(string name)
+    {
+        var n = MpvNative.ToUtf8Bytes(name);
+        long val = 0;
+        fixed (byte* np = n)
+        {
+            return MpvNative.mpv_get_property(_mpvHandle, np, MpvNative.MpvFormat.Int64, &val) >= 0 ? val : 0;
+        }
     }
 
     public void SetVideoEq(string prop, double value)
