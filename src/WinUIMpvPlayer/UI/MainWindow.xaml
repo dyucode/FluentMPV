@@ -122,12 +122,13 @@
                 BorderThickness="1"
                 MaxWidth="460">
                 <StackPanel Spacing="18" HorizontalAlignment="Center">
-                    <!-- Layered Acrylic Glass Prism Brand Icon -->
+                    <!-- Minimalist Brand Icon (5 quick taps unlocks Hidden Debug Mode) -->
                     <Image
                         x:Name="WelcomeBrandImage"
                         Width="72"
                         Height="72"
-                        HorizontalAlignment="Center" />
+                        HorizontalAlignment="Center"
+                        Tapped="WelcomeBrandImage_Tapped" />
 
                     <StackPanel Spacing="6" HorizontalAlignment="Center">
                         <TextBlock
@@ -350,6 +351,85 @@
 
                     <TextBlock Grid.Row="8" Grid.Column="0" Text="GPU Bridge" FontSize="11" Foreground="#88FFFFFF" />
                     <TextBlock Grid.Row="8" Grid.Column="1" Text="WGL_NV_DX_interop2 + D3D11 Copy" FontSize="11" FontFamily="Cascadia Mono, Consolas" Foreground="#B8FFFFFF" TextTrimming="CharacterEllipsis" />
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <!-- Layer 4c: Hidden Developer Debug Console HUD (Ctrl+Shift+D, 5-tap logo, or -debug) -->
+        <Border
+            x:Name="DebugDiagnosticsOverlay"
+            HorizontalAlignment="Left"
+            VerticalAlignment="Bottom"
+            Margin="18,0,0,108"
+            Width="470"
+            Padding="14,11"
+            CornerRadius="12"
+            Background="#E8090B10"
+            BorderBrush="#55F59E0B"
+            BorderThickness="1"
+            Visibility="Collapsed"
+            PointerEntered="Osc_PointerEntered"
+            PointerExited="Osc_PointerExited">
+            <StackPanel Spacing="8">
+                <Grid>
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Border Padding="6,2" CornerRadius="4" Background="#33F59E0B">
+                            <TextBlock Text="DEBUG" FontSize="10" FontWeight="Bold" Foreground="#FBBF24" />
+                        </Border>
+                        <TextBlock x:Name="DebugSummaryText" Text="Crash Black-Box Active · Errors: 0" FontSize="11" FontWeight="SemiBold" Foreground="#E8FFFFFF" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <Button
+                        HorizontalAlignment="Right"
+                        Click="CloseDebugOverlay_Click"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        Padding="4"
+                        MinWidth="22"
+                        MinHeight="22"
+                        CornerRadius="6"
+                        ToolTipService.ToolTip="Hide Debug Mode (Ctrl+Shift+D)">
+                        <FontIcon Glyph="&#xE711;" FontSize="10" Foreground="#AAFFFFFF" />
+                    </Button>
+                </Grid>
+
+                <Border
+                    Padding="10,8"
+                    CornerRadius="8"
+                    Background="#99000000"
+                    BorderBrush="#1AFFFFFF"
+                    BorderThickness="1"
+                    Height="168">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
+                        <TextBlock
+                            x:Name="DebugLogText"
+                            Text="Waiting for diagnostic breadcrumbs..."
+                            FontSize="10.5"
+                            FontFamily="Cascadia Mono, Consolas"
+                            Foreground="#D0E2F2FF"
+                            IsTextSelectionEnabled="True"
+                            TextWrapping="NoWrap" />
+                    </ScrollViewer>
+                </Border>
+
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Button Grid.Column="0" HorizontalAlignment="Stretch" Click="ExportDebugBundle_Click" Style="{StaticResource AccentButtonStyle}" CornerRadius="8" Padding="10,6">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE74E;" FontSize="12" />
+                            <TextBlock Text="Export Debug ZIP" FontSize="11.5" FontWeight="SemiBold" />
+                        </StackPanel>
+                    </Button>
+                    <Button Grid.Column="1" HorizontalAlignment="Stretch" Click="OpenDiagnosticsFolder_Click" CornerRadius="8" Padding="10,6">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE838;" FontSize="12" />
+                            <TextBlock Text="Open Logs Folder" FontSize="11.5" />
+                        </StackPanel>
+                    </Button>
+                    <Button Grid.Column="2" Content="Clear" Click="ClearDebugBuffer_Click" CornerRadius="8" Padding="10,6" FontSize="11.5" />
                 </Grid>
             </StackPanel>
         </Border>

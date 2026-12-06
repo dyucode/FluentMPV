@@ -12,15 +12,20 @@ public partial class App : Application
     public App()
     {
         InitializeComponent();
+        CrashDiagnostics.InstallNativeCrashHandler();
+
         UnhandledException += (_, e) =>
         {
             AppLogger.Error("Unhandled UI exception", e.Exception);
+            CrashDiagnostics.WriteManagedCrashReport("WinUI.UnhandledException", e.Exception);
             // Keep player alive on recoverable WinUI layout/flyout hiccups
             e.Handled = true;
         };
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
         {
-            AppLogger.Error("AppDomain unhandled exception", e.ExceptionObject as Exception);
+            var ex = e.ExceptionObject as Exception;
+            AppLogger.Error("AppDomain unhandled exception", ex);
+            CrashDiagnostics.WriteManagedCrashReport("AppDomain.UnhandledException", ex);
         };
         TaskScheduler.UnobservedTaskException += (_, e) =>
         {
@@ -35,6 +40,12 @@ public partial class App : Application
             .Skip(1)
             .Where(a => !string.IsNullOrWhiteSpace(a))
             .ToArray();
+
+        if (rawArgs.Any(a => string.Equals(a, "--debug", StringComparison.OrdinalIgnoreCase)))
+        {
+            CrashDiagnostics.IsDebugModeEnabled = true;
+            CrashDiagnostics.RecordBreadcrumb("APP", "INFO", "Hidden Debug Mode activated via --debug CLI flag.");
+        }
 
         string? stressTestDir = null;
         for (int i = 0; i < rawArgs.Length; i++)
@@ -72,7 +83,8 @@ public partial class App : Application
         }
 
         var initialFiles = rawArgs
-            .Where(a => !string.Equals(a, "--new-window", StringComparison.OrdinalIgnoreCase))
+            .Where(a => !string.Equals(a, "--new-window", StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(a, "--debug", StringComparison.OrdinalIgnoreCase))
             .ToArray();
 
         AppLogger.Info("Application launched (primary instance).");

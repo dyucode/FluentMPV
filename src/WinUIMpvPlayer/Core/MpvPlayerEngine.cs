@@ -102,6 +102,9 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
 
         _isInitialized = true;
 
+        // Always capture libmpv warnings/errors into the in-memory flight recorder (upgraded to 'info' in Debug Mode)
+        SetLogVerbosity(CrashDiagnostics.IsDebugModeEnabled ? "info" : "warn");
+
         // Observe playback properties
         MpvNative.ObserveProperty(_mpvHandle, 1, "pause", MpvNative.MpvFormat.Flag);
         MpvNative.ObserveProperty(_mpvHandle, 2, "time-pos", MpvNative.MpvFormat.Double);
@@ -485,7 +488,19 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
         DecodeMode = mode;
         if (!IsInitialized) return;
         var mpvOpt = PlaybackStatsSnapshot.MapDecodeModeToMpvOption(mode);
+        CrashDiagnostics.RecordBreadcrumb("CORE", "INFO", $"SetHardwareDecodeMode({mode} -> {mpvOpt})");
         SetPropertyAsync("hwdec", mpvOpt);
+    }
+
+    public void SetLogVerbosity(string minLevel)
+    {
+        if (!IsInitialized) return;
+        var bytes = MpvNative.ToUtf8Bytes(minLevel);
+        fixed (byte* p = bytes)
+        {
+            MpvNative.mpv_request_log_messages(_mpvHandle, p);
+        }
+        CrashDiagnostics.RecordBreadcrumb("MPV", "INFO", $"Log verbosity set to '{minLevel}'.");
     }
 
     public PlaybackStatsSnapshot GetStatsSnapshot(double processCpuPercent, double processMemoryMB)
@@ -686,6 +701,20 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
 
                     case MpvNative.MpvEventId.Shutdown:
                         return;
+
+                    case MpvNative.MpvEventId.LogMessage:
+                        if (ev.Data != nint.Zero)
+                        {
+                            var log = Marshal.PtrToStructure<MpvNative.MpvEventLogMessage>(ev.Data);
+                            var prefix = MpvNative.PtrToStringUtf8(log.Prefix) ?? "mpv";
+                            var level = (MpvNative.PtrToStringUtf8(log.Level) ?? "info").ToUpperInvariant();
+                            var text = MpvNative.PtrToStringUtf8(log.Text)?.Trim();
+                            if (!string.IsNullOrWhiteSpace(text))
+                            {
+                                CrashDiagnostics.RecordBreadcrumb($"MPV:{prefix}", level, text);
+                            }
+                        }
+                        break;
 
                     case MpvNative.MpvEventId.FileLoaded:
                         _eofSignaledForCurrentFile = false;

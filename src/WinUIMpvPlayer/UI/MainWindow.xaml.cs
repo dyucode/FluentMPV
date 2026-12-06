@@ -39,12 +39,15 @@ public sealed partial class MainWindow : Window
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _autoHideTimer;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _cursorWakeTimer;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _statsTimer;
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _debugTimer;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _osdTimer;
 
     private AppWindow? _appWindow;
     private nint _hwnd;
     private SystemMediaTransportControls? _smtc;
     private bool _isStatsForNerdsVisible;
+    private int _brandLogoTapCount;
+    private long _lastBrandLogoTapTickMs;
     private TimeSpan _lastCpuTime;
     private DateTimeOffset _lastCpuSampleUtc = DateTimeOffset.MinValue;
     private IReadOnlyList<TrackItem> _cachedAudioTracks = Array.Empty<TrackItem>();
@@ -94,6 +97,12 @@ public sealed partial class MainWindow : Window
         _statsTimer.Interval = TimeSpan.FromMilliseconds(500);
         _statsTimer.IsRepeating = true;
         _statsTimer.Tick += (_, _) => RefreshStatsForNerds();
+
+        // Hidden Debug Console refresh timer (only runs while Hidden Debug Mode HUD is visible)
+        _debugTimer = DispatcherQueue.CreateTimer();
+        _debugTimer.Interval = TimeSpan.FromMilliseconds(400);
+        _debugTimer.IsRepeating = true;
+        _debugTimer.Tick += (_, _) => RefreshDebugOverlay();
 
         _osdTimer = DispatcherQueue.CreateTimer();
         _osdTimer.Interval = TimeSpan.FromSeconds(1.25);
@@ -209,6 +218,11 @@ public sealed partial class MainWindow : Window
         _ = LoadBrandImageAsync();
         RootGrid.Focus(FocusState.Programmatic);
 
+        if (CrashDiagnostics.IsDebugModeEnabled && string.IsNullOrWhiteSpace(_stressTestDir))
+        {
+            SetHiddenDebugMode(true, announce: false);
+        }
+
         if (!string.IsNullOrWhiteSpace(_stressTestDir))
         {
             _ = RunAutomatedStressTestAsync(_stressTestDir);
@@ -264,6 +278,7 @@ public sealed partial class MainWindow : Window
     {
         _cursorWakeTimer.Stop();
         _statsTimer.Stop();
+        _debugTimer.Stop();
         SystemIntegration.SetCursorHidden(false);
         SystemIntegration.SetKeepDisplayAwake(false);
         SaveCurrentHistory(force: true);
@@ -617,6 +632,7 @@ public sealed partial class MainWindow : Window
         TitleText.Text = entry.DisplayName;
         WelcomeOverlay.Visibility = Visibility.Collapsed;
         UpdatePlaylistSummary();
+        CrashDiagnostics.RecordBreadcrumb("UI", "INFO", $"PlayPlaylistIndex({index}): {entry.DisplayName}");
         _engine.LoadFile(entry.PathOrUrl);
         ShowChrome();
     }
@@ -827,6 +843,14 @@ public sealed partial class MainWindow : Window
         if (ctrl && e.Key == VirtualKey.U)
         {
             OpenUrlButton_Click(this, new RoutedEventArgs());
+            e.Handled = true;
+            return;
+        }
+
+        // Hidden Debug Mode secret shortcut: Ctrl + Shift + D
+        if (ctrl && shift && e.Key == VirtualKey.D)
+        {
+            SetHiddenDebugMode(!CrashDiagnostics.IsDebugModeEnabled);
             e.Handled = true;
             return;
         }
@@ -1193,6 +1217,7 @@ public sealed partial class MainWindow : Window
             }
 
             _isFullscreen = !currentlyFullscreen;
+            CrashDiagnostics.RecordBreadcrumb("UI", "INFO", $"ToggleFullscreen -> {(_isFullscreen ? "FullScreen" : "Default")}");
             _appWindow.SetPresenter(_isFullscreen ? AppWindowPresenterKind.FullScreen : AppWindowPresenterKind.Default);
             FullscreenIcon.Glyph = _isFullscreen ? "\uE73F" : "\uE740";
         }
@@ -1480,6 +1505,7 @@ public sealed partial class MainWindow : Window
 
         try
         {
+            CrashDiagnostics.RecordBreadcrumb("UI", "INFO", $"ApplyVisualPreset({tag})");
             _engine.ApplyVisualPreset(tag);
 
             _isUpdatingVideoControls = true;
@@ -1672,6 +1698,100 @@ public sealed partial class MainWindow : Window
         _playlist.Clear();
         _currentPlaylistIndex = -1;
         UpdatePlaylistSummary();
+    }
+
+    // --- Hidden Debug Mode & Crash Diagnostics ---
+    private void WelcomeBrandImage_Tapped(object sender, TappedRoutedEventArgs e)
+    {
+        long now = Environment.TickCount64;
+        if (now - _lastBrandLogoTapTickMs > 2500)
+        {
+            _brandLogoTapCount = 0;
+        }
+        _lastBrandLogoTapTickMs = now;
+        _brandLogoTapCount++;
+
+        if (_brandLogoTapCount >= 5)
+        {
+            _brandLogoTapCount = 0;
+            SetHiddenDebugMode(!CrashDiagnostics.IsDebugModeEnabled);
+        }
+    }
+
+    private void SetHiddenDebugMode(bool enabled, bool announce = true)
+    {
+        CrashDiagnostics.IsDebugModeEnabled = enabled;
+        DebugDiagnosticsOverlay.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+        _engine.SetLogVerbosity(enabled ? "info" : "warn");
+
+        if (enabled)
+        {
+            CrashDiagnostics.RecordBreadcrumb("DIAG", "INFO", "Hidden Debug Mode ENABLED.");
+            RefreshDebugOverlay();
+            _debugTimer.Start();
+            if (announce) ShowOsd("\uEBE8", "Hidden Debug Mode: ON (Ctrl+Shift+D)");
+        }
+        else
+        {
+            _debugTimer.Stop();
+            CrashDiagnostics.RecordBreadcrumb("DIAG", "INFO", "Hidden Debug Mode DISABLED.");
+            if (announce) ShowOsd("\uEBE8", "Hidden Debug Mode: OFF");
+        }
+    }
+
+    private void RefreshDebugOverlay()
+    {
+        if (!CrashDiagnostics.IsDebugModeEnabled)
+        {
+            _debugTimer.Stop();
+            return;
+        }
+
+        var entries = CrashDiagnostics.GetRecentEntries(40);
+        int crashCount = CrashDiagnostics.CountStoredCrashReports();
+        DebugSummaryText.Text = $"Black-Box Active · Errors: {AppLogger.ErrorCount} · Crash Reports: {crashCount} · Entries: {entries.Count}";
+        DebugLogText.Text = entries.Count == 0
+            ? "(No diagnostic breadcrumbs recorded yet)"
+            : string.Join(Environment.NewLine, entries.Select(x => x.FormatLine()));
+    }
+
+    private void CloseDebugOverlay_Click(object sender, RoutedEventArgs e) => SetHiddenDebugMode(false);
+
+    private void ClearDebugBuffer_Click(object sender, RoutedEventArgs e)
+    {
+        CrashDiagnostics.ClearEntries();
+        RefreshDebugOverlay();
+    }
+
+    private void ExportDebugBundle_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var stats = _engine.GetStatsSnapshot(0, System.Diagnostics.Process.GetCurrentProcess().WorkingSet64 / (1024.0 * 1024.0));
+            var liveState = $"File={stats.FileName}\nDecoder={stats.DecoderDisplayText} (Mode={stats.ConfiguredDecodeMode})\nResolution={stats.ResolutionAndFpsText}\nCodec={stats.VideoCodecLine}\nDropped={stats.DroppedAndSyncLine}\nFramesRendered={VideoView.TotalFramesRendered}";
+            var zipPath = CrashDiagnostics.ExportDiagnosticBundle(liveState);
+            RefreshDebugOverlay();
+            ShowOsd("\uE74E", $"Saved: {Path.GetFileName(zipPath)}");
+            System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{zipPath}\"");
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error("ExportDebugBundle_Click failed", ex);
+            ShowOsd("\uE783", "Failed to export diagnostic ZIP");
+        }
+    }
+
+    private void OpenDiagnosticsFolder_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Directory.CreateDirectory(CrashDiagnostics.DiagnosticsDirectory);
+            System.Diagnostics.Process.Start("explorer.exe", CrashDiagnostics.DiagnosticsDirectory);
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error("OpenDiagnosticsFolder_Click failed", ex);
+        }
     }
 
     /// <summary>

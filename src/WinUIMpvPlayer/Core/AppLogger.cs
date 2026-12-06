@@ -28,6 +28,7 @@ internal static class AppLogger
         var full = ex == null ? message : $"{message} :: {ex}";
         RecentErrorsQueue.Enqueue(full);
         while (RecentErrorsQueue.Count > 50 && RecentErrorsQueue.TryDequeue(out _)) { }
+        CrashDiagnostics.RecordBreadcrumb("APP", "ERROR", full);
         Write("ERROR", full);
     }
 

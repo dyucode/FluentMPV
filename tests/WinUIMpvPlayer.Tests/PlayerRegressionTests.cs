@@ -313,3 +313,60 @@ public sealed class StatsForNerdsAndDecodeModeTests
         Assert.Equal("SW · CPU (FFmpeg)", swSnap.DecoderDisplayText);
     }
 }
+
+public sealed class CrashDiagnosticsTests
+{
+    [Fact]
+    public void DiagnosticRingBuffer_WrapsAroundAndPreservesOrder()
+    {
+        var rb = new DiagnosticRingBuffer(capacity: 3);
+        rb.Add("UI", "INFO", "one");
+        rb.Add("UI", "INFO", "two");
+        rb.Add("UI", "WARN", "three");
+        rb.Add("GPU", "ERROR", "four");
+
+        Assert.Equal(3, rb.Count);
+        var snap = rb.GetSnapshot();
+        Assert.Equal("two", snap[0].Message);
+        Assert.Equal("three", snap[1].Message);
+        Assert.Equal("four", snap[2].Message);
+
+        var lastTwo = rb.GetSnapshot(2);
+        Assert.Equal(2, lastTwo.Count);
+        Assert.Equal("three", lastTwo[0].Message);
+        Assert.Equal("four", lastTwo[1].Message);
+    }
+
+    [Fact]
+    public void CrashReportAndDiagnosticZipExport_IncludesSystemInfoAndBreadcrumbs()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"fluentmpv_diag_test_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            CrashDiagnostics.RecordBreadcrumb("TEST", "INFO", "Simulated fullscreen toggle");
+            var reportPath = CrashDiagnostics.WriteManagedCrashReport(
+                "UnitTest",
+                new InvalidOperationException("Simulated fault"),
+                tempDir);
+
+            Assert.True(File.Exists(reportPath));
+            var reportContent = File.ReadAllText(reportPath);
+            Assert.Contains("Simulated fault", reportContent);
+            Assert.Contains("Simulated fullscreen toggle", reportContent);
+            Assert.Equal(1, CrashDiagnostics.CountStoredCrashReports(tempDir));
+
+            var zipPath = CrashDiagnostics.ExportDiagnosticBundle("Decoder=HW", tempDir);
+            Assert.True(File.Exists(zipPath));
+
+            using var archive = System.IO.Compression.ZipFile.OpenRead(zipPath);
+            Assert.Contains(archive.Entries, e => e.FullName == "system-info.txt");
+            Assert.Contains(archive.Entries, e => e.FullName == "breadcrumbs.log");
+            Assert.Contains(archive.Entries, e => e.FullName.StartsWith("crashes/", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+}
