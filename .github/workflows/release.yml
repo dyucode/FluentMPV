@@ -52,8 +52,18 @@ jobs:
         shell: pwsh
         run: .\scripts\build-installer.ps1 -Version "${{ steps.ver.outputs.version }}"
 
+      - name: Check SignPath Code Signing Configuration
+        id: signpath
+        shell: pwsh
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORG_ID: ${{ secrets.SIGNPATH_ORG_ID }}
+        run: |
+          $ok = (-not [string]::IsNullOrWhiteSpace($env:SIGNPATH_API_TOKEN)) -and (-not [string]::IsNullOrWhiteSpace($env:SIGNPATH_ORG_ID))
+          echo "enabled=$($ok.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+
       - name: Optional SignPath Foundation Code Signing
-        if: ${{ secrets.SIGNPATH_API_TOKEN != '' && secrets.SIGNPATH_ORG_ID != '' }}
+        if: steps.signpath.outputs.enabled == 'true'
         uses: signpath/github-action-submit-signing-request@v2
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
