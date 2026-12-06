@@ -4,7 +4,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:rendering="using:WinUIMpvPlayer.Rendering"
-    Title="WinUI MPV Player">
+    Title="FluentMPV">
 
     <Grid
         x:Name="RootGrid"
@@ -72,13 +72,13 @@
 
                     <StackPanel Spacing="6" HorizontalAlignment="Center">
                         <TextBlock
-                            Text="WinUI MPV Player"
+                            Text="FluentMPV"
                             FontSize="24"
                             FontWeight="SemiBold"
                             HorizontalAlignment="Center"
                             Foreground="#F4FFFFFF" />
                         <TextBlock
-                            Text="Modern Windows 11 media player · Powered by libmpv"
+                            Text="The modern native Windows 11 media player · Powered by libmpv"
                             FontSize="13"
                             Foreground="{StaticResource SubtleTextBrush}"
                             HorizontalAlignment="Center" />
@@ -191,7 +191,7 @@
                     <FontIcon Glyph="&#xE714;" FontSize="14" Foreground="#B8FFFFFF" />
                     <TextBlock
                         x:Name="TitleText"
-                        Text="WinUI MPV Player"
+                        Text="FluentMPV"
                         FontSize="13"
                         FontWeight="Medium"
                         Foreground="#E6FFFFFF"

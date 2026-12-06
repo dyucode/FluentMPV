@@ -1,52 +1,143 @@
-# WinUI MPV Player *(Prototype)*
+<div align="center">
 
-> A modern, native Windows 11 video player built with **WinUI 3** and **libmpv**, inspired by macOS's [IINA](https://github.com/iina/iina).
+# FluentMPV
 
-## Architecture Highlights
+### The modern, native Windows 11 video player — inspired by IINA, powered by `libmpv`
 
-- **Zero-Copy GPU Rendering (`WGL_NV_DX_interop2`)**: Bridges `libmpv`'s OpenGL render context directly into a WinUI 3 Direct3D 11 `SwapChainPanel` — completely eliminating Win32 airspace clipping so native Windows 11 Acrylic/Mica glass controls float seamlessly above 4K hardware-decoded video.
-- **Native Windows 11 Fluent Design**: Borderless dark chrome, floating glass On-Screen Controller (OSC) with smooth auto-fade, glass side drawer for Audio/Subtitles & Playlist, and minimalist OSD feedback pills.
-- **Powered by `libmpv`**: Out-of-the-box hardware decoding (`hwdec=auto-safe`), HDR tone-mapping, fuzzy subtitle auto-loading, pitch-corrected playback speed, and network streaming (`yt-dlp`).
+[![Platform](https://img.shields.io/badge/Platform-Windows%2011%20x64-0078D4?style=flat-square&logo=windows11&logoColor=white)](https://github.com/dyucode/FluentMPV)
+[![Framework](https://img.shields.io/badge/UI-WinUI%203%20%2F%20Fluent%20Design-6366F1?style=flat-square)](https://learn.microsoft.com/windows/apps/winui/winui3/)
+[![Engine](https://img.shields.io/badge/Engine-libmpv%20%2B%20Zero--Copy%20GPU-8B5CF6?style=flat-square)](https://mpv.io/)
+[![Runtime](https://img.shields.io/badge/.NET-8.0-512BD4?style=flat-square&logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
+[![License](https://img.shields.io/badge/License-GPL--3.0-10B981?style=flat-square)](LICENSE)
 
-## Project Layout
+**Zero-copy GPU rendering · True Acrylic & Mica glass UI · Out-of-the-box 4K HDR & hardware acceleration · 100% ad-free & open source**
+
+</div>
+
+---
+
+## Preview
+
+<div align="center">
+  <img src="assets/welcome.png" alt="FluentMPV Welcome Screen" width="49%" />
+  <img src="assets/playback.png" alt="FluentMPV Floating Acrylic OSC over live video" width="49%" />
+</div>
+
+> *Left: Native Windows 11 dark glass welcome screen. Right: Floating Acrylic On-Screen Controller (OSC) & titlebar chrome seamlessly layered over hardware-decoded video via zero-copy `WGL_NV_DX_interop2` + `SwapChainPanel` — zero Win32 airspace clipping.*
+
+---
+
+## Why FluentMPV?
+
+macOS has **IINA** — a gorgeous, native, modern video player built on `libmpv`. Windows users have long been stuck choosing between:
+- **Legacy players** with dated Win7-era UIs, maze-like menus, ads, or complex `madVR` setup
+- **Raw `mpv`** requiring manual config files and Lua script tinkering
+- **Modern wrappers** backed by weaker decoding/subtitle engines
+
+**FluentMPV** brings the best of both worlds natively to Windows 11:
+
+| | FluentMPV | Traditional Players | Raw `mpv` |
+| :--- | :---: | :---: | :---: |
+| **Native Windows 11 Fluent / Acrylic UI** | ✅ Built-in | ❌ Dated / Skinned | ❌ Scripted OSC |
+| **Zero-Config 4K HDR & Tone-Mapping** | ✅ `libmpv` Native | ⚠️ Needs `madVR` | ✅ Manual config |
+| **Zero-Copy Glass Controls Over Video** | ✅ `SwapChainPanel` | ⚠️ Win32 Overlays | ⚠️ Canvas only |
+| **Ad-Free, Clean & Open Source** | ✅ GPL-3.0 | ❌ Often closed/ads | ✅ GPL/LGPL |
+| **Subtitles (ASS/SSA, Fuzzy Auto-Load)** | ✅ Native | ✅ Good | ✅ Native |
+
+---
+
+## Features
+
+- **Zero-Copy GPU Bridge (`WGL_NV_DX_interop2`)**: Renders `libmpv`'s OpenGL framebuffer directly into a WinUI 3 Direct3D 11 `SwapChainPanel` with Per-Monitor V2 high-DPI scaling. Native XAML Acrylic blur and animations float seamlessly over 4K 60/120fps video without flicker or airspace bugs.
+- **Immersive Borderless Chrome**: Custom transparent titlebar with live video resolution badge (`4K · 3840×2160`) and automatic idle fade-out after 2.4 seconds.
+- **IINA-Inspired Floating Glass OSC**: Centered translucent Acrylic capsule with timeline scrubbing, volume boost (up to 150%), quick skip (`-10s` / `+30s`), playback speed menu (`0.5x`–`3.0x`), always-on-top pin, and true fullscreen mode.
+- **Glass Side Drawer**: Switch audio & subtitle tracks live, load external `.srt`/`.ass`/`.vtt` subtitles (or drag & drop directly onto the video), fine-tune subtitle delay (`±0.1s`), and manage multi-file playlists.
+- **Smart Playback Defaults**: Hardware decoding (`hwdec=auto-safe`), pitch-corrected speed scaling, fuzzy subtitle matching, `keep-open` on EOF, one-key screenshots, and `yt-dlp` network stream URL playback.
+
+---
+
+## Architecture
 
 ```text
-├── scripts/
-│   └── fetch-libmpv.ps1          # Downloads latest win-x64 libmpv-2.dll
-├── native/win-x64/               # Place libmpv-2.dll here (gitignored)
-└── src/WinUIMpvPlayer/
-    ├── Core/                     # UTF-8 safe libmpv P/Invoke & event-driven engine
-    ├── Rendering/                # D3D11 + OpenGL SwapChainPanel zero-copy host
-    └── UI/                       # WinUI 3 IINA-inspired MainWindow & glass controls
+  [ Video File / Stream / Drag & Drop ]
+                    │
+                    ▼
+          libmpv (FFmpeg + hwdec)
+                    │  mpv_render_context (OpenGL FBO)
+                    ▼
+        WGL_NV_DX_interop2 (Zero-Copy)
+                    │  Direct3D 11 IDXGISwapChain1
+                    ▼
+      WinUI 3 SwapChainPanel (High-DPI)
+                    │  DirectComposition
+                    ▼
+  [ Floating Acrylic OSC · Glass Drawer · OSD Pills ]
 ```
 
-## Quick Start (Windows 11 x64)
+---
 
-1. Install [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0).
-2. Download `libmpv-2.dll`:
-   ```powershell
-   .\scripts\fetch-libmpv.ps1
-   ```
-3. Build & run:
-   ```powershell
-   dotnet run --project src\WinUIMpvPlayer\WinUIMpvPlayer.csproj -c Release -r win-x64
-   ```
+## Quick Start
+
+### Prerequisites
+- **Windows 11 (x64)** with a Direct3D 11 + OpenGL capable GPU (NVIDIA / AMD / Intel)
+- **[.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)**
+
+### Build & Run from Source
+
+```powershell
+# 1. Clone the repository
+git clone https://github.com/dyucode/FluentMPV.git
+cd FluentMPV
+
+# 2. Download the latest win-x64 libmpv-2.dll
+.\scripts\fetch-libmpv.ps1
+
+# 3. Build & launch
+dotnet run --project src\WinUIMpvPlayer\WinUIMpvPlayer.csproj -c Release -r win-x64
+```
+
+*(After building once, you can also double-click `run.bat` to launch directly.)*
+
+---
 
 ## Keyboard Shortcuts
 
-| Key | Action |
+| Shortcut | Action |
 | :--- | :--- |
 | `Space` | Play / Pause |
-| `Left` / `Right` | Seek -5s / +5s (hold `Shift` for ±30s) |
-| `Up` / `Down` / Mouse Wheel | Volume ±5% (up to 150%) |
-| `M` | Mute / Unmute |
+| `←` / `→` | Seek `-5s` / `+5s` (hold `Shift` for `±30s`) |
+| `↑` / `↓` or Mouse Wheel | Adjust Volume `±5%` (0%–150%) |
+| `M` | Toggle Mute |
 | `F` / `Enter` / Double-Click | Toggle Fullscreen |
 | `Esc` | Close Drawer / Exit Fullscreen |
-| `,` / `.` | Previous / Next Frame |
-| `[` / `]` / `Backspace` | Decrease / Increase / Reset Speed |
+| `,` / `.` | Frame Step Backward / Forward |
+| `[` / `]` / `Backspace` | Decrease / Increase / Reset Speed (`1.0x`) |
 | `S` | Save Screenshot (`Pictures\WinUIMpvPlayer`) |
-| `Ctrl+O` / `Ctrl+U` | Open Local File / Open Stream URL |
+| `Ctrl+O` / `Ctrl+U` | Open Local File / Open Network Stream URL |
+
+---
+
+## Roadmap
+
+We are committed to keeping **FluentMPV** ultra-lightweight while adding the highest-impact features requested by Windows media enthusiasts:
+
+- [x] Zero-copy `libmpv` + WinUI 3 `SwapChainPanel` rendering
+- [x] IINA-inspired floating Acrylic OSC, glass drawer, OSD feedback pills & drag-and-drop
+- [ ] **Auto-Resume & Watch History** (remember exact playback timestamps per file)
+- [ ] **Instant Seekbar Thumbnail Previews** (smooth hover previews without slowing playback)
+- [ ] **Auto-Folder Playlist** (automatically queue episodes in natural order from the same folder)
+- [ ] **One-Click Visual Presets** (Anime4K / FSRCNNX GLSL shaders, HDR/Dolby Vision presets, RTX VSR)
+- [ ] **Dual Subtitles & Subtitle Styling** (size, font, position, secondary track)
+- [ ] **Direct NAS & Cloud Streaming** (WebDAV / SMB / Emby / Jellyfin direct playback)
+- [ ] **Optional Modular AI Subtitle Plugin** (on-demand Whisper/LLM bilingual subtitles without bloating core)
+
+---
+
+## Contributing
+
+Contributions, bug reports, feature requests, and shader/UI PRs are warmly welcome!  
+If you like the vision of bringing an **IINA-grade native media player to Windows 11**, please consider giving the repo a ⭐!
 
 ## License
 
-GPL-3.0
+Licensed under the [GNU General Public License v3.0](LICENSE).

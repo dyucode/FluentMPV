@@ -221,9 +221,9 @@ public sealed partial class MainWindow : Window
     {
         DispatcherQueue.TryEnqueue(() =>
         {
-            var display = string.IsNullOrWhiteSpace(title) ? "WinUI MPV Player" : title;
+            var display = string.IsNullOrWhiteSpace(title) ? "FluentMPV" : title;
             TitleText.Text = display;
-            Title = $"{display} — WinUI MPV Player";
+            Title = $"{display} — FluentMPV";
         });
     }
 
@@ -380,7 +380,7 @@ public sealed partial class MainWindow : Window
         if (e.DataView.Contains(StandardDataFormats.StorageItems))
         {
             e.AcceptedOperation = DataPackageOperation.Copy;
-            e.DragUIOverride.Caption = "Play with WinUI MPV Player";
+            e.DragUIOverride.Caption = "Play with FluentMPV";
             e.DragUIOverride.IsCaptionVisible = true;
         }
     }
