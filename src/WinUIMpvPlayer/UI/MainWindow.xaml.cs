@@ -45,11 +45,11 @@ public sealed partial class MainWindow : Window
     private bool _isAlwaysOnTop;
     private bool _isSeekDragging;
     private double _subDelayTotal;
-    private readonly string? _initialFile;
+    private readonly string[] _initialFiles;
 
-    public MainWindow(string? initialFile = null)
+    public MainWindow(string[]? initialFiles = null)
     {
-        _initialFile = initialFile;
+        _initialFiles = initialFiles ?? Array.Empty<string>();
         InitializeComponent();
 
         ConfigureWindowChrome();
@@ -98,6 +98,12 @@ public sealed partial class MainWindow : Window
         {
             _appWindow.Resize(new SizeInt32(1440, 860));
 
+            var iconPath = Path.Combine(AppContext.BaseDirectory, "FluentMPV.ico");
+            if (File.Exists(iconPath))
+            {
+                _appWindow.SetIcon(iconPath);
+            }
+
             if (AppWindowTitleBar.IsCustomizationSupported())
             {
                 var tb = _appWindow.TitleBar;
@@ -145,9 +151,9 @@ public sealed partial class MainWindow : Window
             InitStatusText.Visibility = Visibility.Visible;
         }
 
-        if (!string.IsNullOrWhiteSpace(_initialFile))
+        if (_initialFiles.Length > 0)
         {
-            OpenPaths(new[] { _initialFile });
+            OpenPaths(_initialFiles);
         }
 
         RootGrid.Focus(FocusState.Programmatic);
@@ -894,6 +900,23 @@ public sealed partial class MainWindow : Window
         _subDelayTotal = Math.Round(_subDelayTotal + 0.1, 1);
         _engine.SetSubtitleDelay(0.1);
         ShowOsd("\uED1E", $"Subtitle Delay {_subDelayTotal:+0.0;-0.0;0.0}s");
+    }
+
+    private async void OpenDefaultAppsButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            // Directly opens Windows 11 Settings -> Default Apps -> FluentMPV
+            var launched = await Launcher.LaunchUriAsync(new Uri("ms-settings:defaultapps?registeredAppUser=FluentMPV"));
+            if (!launched)
+            {
+                await Launcher.LaunchUriAsync(new Uri("ms-settings:defaultapps"));
+            }
+        }
+        catch
+        {
+            await Launcher.LaunchUriAsync(new Uri("ms-settings:defaultapps"));
+        }
     }
 
     private void ScreenshotButton_Click(object sender, RoutedEventArgs e) => TakeScreenshotAndNotify();

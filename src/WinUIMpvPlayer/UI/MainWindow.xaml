@@ -117,6 +117,19 @@
                         TextAlignment="Center"
                         Margin="0,6,0,0" />
 
+                    <Button
+                        Click="OpenDefaultAppsButton_Click"
+                        HorizontalAlignment="Center"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        Padding="10,4"
+                        CornerRadius="8">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE713;" FontSize="12" Foreground="#99FFFFFF" />
+                            <TextBlock Text="Set as Windows Default Video Player" FontSize="11.5" Foreground="#B3FFFFFF" />
+                        </StackPanel>
+                    </Button>
+
                     <TextBlock
                         x:Name="InitStatusText"
                         FontSize="11.5"
@@ -532,6 +545,12 @@
                                     </StackPanel>
                                 </Button>
                             </Grid>
+                            <Button HorizontalAlignment="Stretch" Click="OpenDefaultAppsButton_Click" CornerRadius="8">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon Glyph="&#xE713;" FontSize="13" />
+                                    <TextBlock Text="Default App Associations (Windows Settings)" FontSize="12" />
+                                </StackPanel>
+                            </Button>
                         </StackPanel>
 
                         <!-- Media Info -->

@@ -78,11 +78,14 @@ macOS has **IINA** — a gorgeous, native, modern video player built on `libmpv`
 
 ## Quick Start
 
-### Prerequisites
-- **Windows 11 (x64)** with a Direct3D 11 + OpenGL capable GPU (NVIDIA / AMD / Intel)
-- **[.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)**
+### Option 1: Windows Installer (Recommended)
+Download **`FluentMPV-Setup-x64.exe`** from [Releases](https://github.com/dyucode/FluentMPV/releases) — completely self-contained (includes `.NET 8`, `Windows App SDK`, and `libmpv-2.dll`), no prerequisites required:
+- Installs cleanly per-user (no admin required) or system-wide with proper Start Menu & Uninstall support.
+- Automatically registers **24 media formats** (`.mp4`, `.mkv`, `.mov`, `.webm`, `.avi`, `.ts`, `.flv`, `.mp3`, `.flac`, etc.) with Windows 11 **Default Apps** and Explorer's **Open with** menu.
+- Click **"Set as Windows Default Video Player"** inside FluentMPV (or open **Windows Settings → Apps → Default apps → FluentMPV**) to make it your default player in one click.
 
-### Build & Run from Source
+### Option 2: Build & Package from Source
+- **Prerequisites**: Windows 11 (x64) + [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) (+ [Inno Setup 6/7](https://jrsoftware.org/isinfo.php) to build the `.exe` installer)
 
 ```powershell
 # 1. Clone the repository
@@ -92,11 +95,12 @@ cd FluentMPV
 # 2. Download the latest win-x64 libmpv-2.dll
 .\scripts\fetch-libmpv.ps1
 
-# 3. Build & launch
+# 3. Build & launch directly
 dotnet run --project src\WinUIMpvPlayer\WinUIMpvPlayer.csproj -c Release -r win-x64
-```
 
-*(After building once, you can also double-click `run.bat` to launch directly.)*
+# 4. (Optional) Build self-contained Windows Installer (dist\FluentMPV-Setup-0.1.0-x64.exe)
+.\scripts\build-installer.ps1
+```
 
 ---
 

@@ -1,0 +1,60 @@
+param(
+    [string]$Version = "0.1.0"
+)
+
+$ErrorActionPreference = "Stop"
+$repoRoot = Split-Path -Parent $PSScriptRoot
+$publishDir = Join-Path $repoRoot "publish\win-x64"
+$distDir = Join-Path $repoRoot "dist"
+$csproj = Join-Path $repoRoot "src\WinUIMpvPlayer\WinUIMpvPlayer.csproj"
+$iss = Join-Path $repoRoot "installer\FluentMPV.iss"
+
+# Ensure libmpv-2.dll exists
+$libmpv = Join-Path $repoRoot "native\win-x64\libmpv-2.dll"
+if (-not (Test-Path $libmpv)) {
+    Write-Host "libmpv-2.dll not found. Running fetch-libmpv.ps1..." -ForegroundColor Yellow
+    & (Join-Path $PSScriptRoot "fetch-libmpv.ps1")
+}
+
+# Locate dotnet SDK
+$dotnet = "dotnet"
+if (Test-Path "$env:USERPROFILE\.dotnet\dotnet.exe") {
+    $env:DOTNET_ROOT = "$env:USERPROFILE\.dotnet"
+    $env:PATH = "$env:USERPROFILE\.dotnet;$env:PATH"
+    $dotnet = "$env:USERPROFILE\.dotnet\dotnet.exe"
+}
+
+# Clean & Publish self-contained win-x64 build
+if (Test-Path $publishDir) {
+    Remove-Item -Recurse -Force $publishDir
+}
+New-Item -ItemType Directory -Force -Path $publishDir, $distDir | Out-Null
+
+Write-Host "Publishing self-contained FluentMPV v$Version (win-x64)..." -ForegroundColor Cyan
+& $dotnet publish $csproj -c Release -r win-x64 --self-contained true -p:WindowsAppSDKSelfContained=true -p:DebugType=None -p:DebugSymbols=false -o $publishDir --nologo
+if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed." }
+
+# Remove PDB files to keep installer slim
+Get-ChildItem -Path $publishDir -Recurse -Filter "*.pdb" | Remove-Item -Force -ErrorAction SilentlyContinue
+
+# Locate Inno Setup Compiler (ISCC.exe)
+$isccCandidates = @(
+    "$env:LOCALAPPDATA\Programs\Inno Setup 7\ISCC.exe",
+    "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
+    "C:\Program Files (x86)\Inno Setup 7\ISCC.exe",
+    "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+    "C:\Program Files\Inno Setup 7\ISCC.exe",
+    "C:\Program Files\Inno Setup 6\ISCC.exe"
+)
+$iscc = $isccCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $iscc) {
+    throw "Inno Setup (ISCC.exe) not found. Install Inno Setup 6/7 from https://jrsoftware.org/isinfo.php"
+}
+
+Write-Host "Building Windows installer via $iscc..." -ForegroundColor Cyan
+& $iscc "/DMyAppVersion=$Version" $iss
+if ($LASTEXITCODE -ne 0) { throw "ISCC compilation failed." }
+
+$outExe = Join-Path $distDir "FluentMPV-Setup-$Version-x64.exe"
+$sizeMB = [math]::Round((Get-Item $outExe).Length / 1MB, 2)
+Write-Host "SUCCESS! Installer created: $outExe ($sizeMB MB)" -ForegroundColor Green

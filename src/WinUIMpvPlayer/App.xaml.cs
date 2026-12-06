@@ -20,15 +20,14 @@ public partial class App : Application
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         AppLogger.Info("Application launched.");
-        string? initialFile = null;
         var cmdArgs = Environment.GetCommandLineArgs();
-        if (cmdArgs.Length > 1 && !string.IsNullOrWhiteSpace(cmdArgs[1]))
-        {
-            initialFile = cmdArgs[1];
-        }
+        var initialFiles = cmdArgs
+            .Skip(1)
+            .Where(a => !string.IsNullOrWhiteSpace(a))
+            .ToArray();
 
-        _mainWindow = new MainWindow(initialFile);
+        _mainWindow = new MainWindow(initialFiles);
         _mainWindow.Activate();
-        AppLogger.Info("MainWindow activated.");
+        AppLogger.Info($"MainWindow activated (args={initialFiles.Length}).");
     }
 }
