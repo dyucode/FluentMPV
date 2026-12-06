@@ -72,6 +72,14 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
         MpvNative.SetOptionString(_mpvHandle, "ytdl", "yes");
         MpvNative.SetOptionString(_mpvHandle, "volume-max", "150");
 
+        // Clean modern subtitle typography defaults (non-ASS SRT/VTT)
+        MpvNative.SetOptionString(_mpvHandle, "sub-font", "Microsoft YaHei UI");
+        MpvNative.SetOptionString(_mpvHandle, "sub-font-size", "44");
+        MpvNative.SetOptionString(_mpvHandle, "sub-border-size", "2.0");
+        MpvNative.SetOptionString(_mpvHandle, "sub-shadow-offset", "1.2");
+        MpvNative.SetOptionString(_mpvHandle, "sub-shadow-color", "#99000000");
+        MpvNative.SetOptionString(_mpvHandle, "sub-margin-y", "36");
+
         var err = MpvNative.mpv_initialize(_mpvHandle);
         if (err < 0)
         {

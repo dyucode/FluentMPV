@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "0.2.0"
+    [string]$Version = "0.3.0"
 )
 
 $ErrorActionPreference = "Stop"
@@ -34,8 +34,10 @@ Write-Host "Publishing self-contained FluentMPV v$Version (win-x64)..." -Foregro
 & $dotnet publish $csproj -c Release -r win-x64 --self-contained true -p:WindowsAppSDKSelfContained=true -p:DebugType=None -p:DebugSymbols=false -o $publishDir --nologo
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed." }
 
-# Remove PDB files to keep installer slim
-Get-ChildItem -Path $publishDir -Recurse -Filter "*.pdb" | Remove-Item -Force -ErrorAction SilentlyContinue
+# Remove PDBs, unused phone resources, unused WebView2, and unused locale folders to keep installer ultra-slim
+Get-ChildItem -Path $publishDir -Recurse -Include "*.pdb","*Phone.dll*","*WebView2*" | Remove-Item -Force -ErrorAction SilentlyContinue
+$keepLocales = @("en-US", "zh-CN", "zh-TW", "ja-JP", "runtimes")
+Get-ChildItem -Path $publishDir -Directory | Where-Object { $keepLocales -notcontains $_.Name -and $_.Name -match "^[a-z]{2,3}(-[A-Za-z0-9]+)+$" } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 
 # Locate Inno Setup Compiler (ISCC.exe)
 $isccCandidates = @(

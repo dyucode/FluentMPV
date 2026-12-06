@@ -15,10 +15,17 @@ namespace WinUIMpvPlayer.Rendering;
 
 /// <summary>
 /// Zero-copy GPU bridge between libmpv (OpenGL FBO) and WinUI 3 SwapChainPanel (Direct3D 11)
-/// using WGL_NV_DX_interop2.
+/// using WGL_NV_DX_interop2 with persistent Depth/Color renderbuffers (zero per-frame VRAM churn).
 /// </summary>
 public sealed unsafe class MpvGlRenderHost : IDisposable
 {
+    private struct CachedBackBuffer
+    {
+        public nint TexturePtr;
+        public int ColorRbo;
+        public nint InteropHandle;
+    }
+
     private NativeWindow? _hiddenWindow;
     private IGraphicsContext? _glContext;
     private IBindingsContext? _bindingsContext;
@@ -30,9 +37,10 @@ public sealed unsafe class MpvGlRenderHost : IDisposable
 
     private nint _glDxDeviceHandle;
     private int _fboHandle;
-    private int _colorRboHandle;
     private int _depthRboHandle;
-    private nint _dxInteropColorHandle;
+    private readonly CachedBackBuffer[] _cache = new CachedBackBuffer[2];
+    private int _nextCacheEvictIndex;
+    private nint _lockedInteropHandle;
 
     private bool _isDisposed;
 
@@ -152,6 +160,7 @@ public sealed unsafe class MpvGlRenderHost : IDisposable
         }
 
         _swapChain = swapChain;
+        RecreateDepthBuffer();
         ApplyScaleMatrix(scaleX, scaleY);
         return (nint)_swapChain;
     }
@@ -175,6 +184,10 @@ public sealed unsafe class MpvGlRenderHost : IDisposable
         PixelWidth = newW;
         PixelHeight = newH;
 
+        // Must release all WGL-DX registered buffer handles BEFORE ResizeBuffers!
+        _glContext?.MakeCurrent();
+        ClearRenderTargets();
+
         var hr = _swapChain->ResizeBuffers(2, (uint)PixelWidth, (uint)PixelHeight, Format.FormatUnknown, 0);
         if (hr < 0)
         {
@@ -182,7 +195,62 @@ public sealed unsafe class MpvGlRenderHost : IDisposable
             return;
         }
 
+        RecreateDepthBuffer();
         ApplyScaleMatrix(scaleX, scaleY);
+    }
+
+    private void RecreateDepthBuffer()
+    {
+        _glContext?.MakeCurrent();
+        if (_depthRboHandle != 0)
+        {
+            GL.DeleteRenderbuffer(_depthRboHandle);
+            _depthRboHandle = 0;
+        }
+
+        _depthRboHandle = GL.GenRenderbuffer();
+        GL.BindRenderbuffer(RenderbufferTarget.Renderbuffer, _depthRboHandle);
+        GL.RenderbufferStorage(RenderbufferTarget.Renderbuffer, RenderbufferStorage.Depth24Stencil8, PixelWidth, PixelHeight);
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, _fboHandle);
+        GL.FramebufferRenderbuffer(
+            FramebufferTarget.Framebuffer,
+            FramebufferAttachment.DepthAttachment,
+            RenderbufferTarget.Renderbuffer,
+            _depthRboHandle);
+        GL.FramebufferRenderbuffer(
+            FramebufferTarget.Framebuffer,
+            FramebufferAttachment.StencilAttachment,
+            RenderbufferTarget.Renderbuffer,
+            _depthRboHandle);
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+    }
+
+    private void ClearRenderTargets()
+    {
+        if (_lockedInteropHandle != nint.Zero && _glDxDeviceHandle != nint.Zero)
+        {
+            Wgl.DXUnlockObjectsNV(_glDxDeviceHandle, 1, new[] { _lockedInteropHandle });
+            _lockedInteropHandle = nint.Zero;
+        }
+
+        for (int i = 0; i < _cache.Length; i++)
+        {
+            if (_cache[i].InteropHandle != nint.Zero && _glDxDeviceHandle != nint.Zero)
+            {
+                Wgl.DXUnregisterObjectNV(_glDxDeviceHandle, _cache[i].InteropHandle);
+            }
+            if (_cache[i].ColorRbo != 0)
+            {
+                GL.DeleteRenderbuffer(_cache[i].ColorRbo);
+            }
+            _cache[i] = default;
+        }
+
+        if (_depthRboHandle != 0)
+        {
+            GL.DeleteRenderbuffer(_depthRboHandle);
+            _depthRboHandle = 0;
+        }
     }
 
     private void ApplyScaleMatrix(double scaleX, double scaleY)
@@ -198,7 +266,6 @@ public sealed unsafe class MpvGlRenderHost : IDisposable
             DXGI22 = (float)(1.0 / scaleY)
         };
 
-        // IDXGISwapChain2 inherits from IDXGISwapChain1; QueryInterface safely to set inverse DPI scale
         IDXGISwapChain2* swapChain2;
         var guid = typeof(IDXGISwapChain2).GetTypeInfo().GUID;
         if (_swapChain->QueryInterface(&guid, (void**)&swapChain2) >= 0 && swapChain2 != null)
@@ -225,51 +292,71 @@ public sealed unsafe class MpvGlRenderHost : IDisposable
             return false;
         }
 
-        GL.BindFramebuffer(FramebufferTarget.Framebuffer, _fboHandle);
+        nint texPtr = (nint)backBuffer;
+        int slot = -1;
+        for (int i = 0; i < _cache.Length; i++)
+        {
+            if (_cache[i].TexturePtr == texPtr && _cache[i].InteropHandle != nint.Zero)
+            {
+                slot = i;
+                break;
+            }
+        }
 
-        _colorRboHandle = GL.GenRenderbuffer();
-        _depthRboHandle = GL.GenRenderbuffer();
+        if (slot < 0)
+        {
+            slot = _nextCacheEvictIndex;
+            _nextCacheEvictIndex = (_nextCacheEvictIndex + 1) % _cache.Length;
 
-        _dxInteropColorHandle = Wgl.DXRegisterObjectNV(
-            _glDxDeviceHandle,
-            (nint)backBuffer,
-            (uint)_colorRboHandle,
-            (uint)RenderbufferTarget.Renderbuffer,
-            WGL_NV_DX_interop.AccessReadWrite);
+            if (_cache[slot].InteropHandle != nint.Zero)
+            {
+                Wgl.DXUnregisterObjectNV(_glDxDeviceHandle, _cache[slot].InteropHandle);
+            }
+            if (_cache[slot].ColorRbo != 0)
+            {
+                GL.DeleteRenderbuffer(_cache[slot].ColorRbo);
+            }
+
+            int colorRbo = GL.GenRenderbuffer();
+            nint interop = Wgl.DXRegisterObjectNV(
+                _glDxDeviceHandle,
+                texPtr,
+                (uint)colorRbo,
+                (uint)RenderbufferTarget.Renderbuffer,
+                WGL_NV_DX_interop.AccessReadWrite);
+
+            if (interop == nint.Zero)
+            {
+                backBuffer->Release();
+                GL.DeleteRenderbuffer(colorRbo);
+                _cache[slot] = default;
+                return false;
+            }
+
+            _cache[slot] = new CachedBackBuffer
+            {
+                TexturePtr = texPtr,
+                ColorRbo = colorRbo,
+                InteropHandle = interop
+            };
+        }
 
         backBuffer->Release();
 
-        if (_dxInteropColorHandle == nint.Zero)
+        var entry = _cache[slot];
+        if (!Wgl.DXLockObjectsNV(_glDxDeviceHandle, 1, new[] { entry.InteropHandle }))
         {
-            GL.DeleteRenderbuffer(_colorRboHandle);
-            GL.DeleteRenderbuffer(_depthRboHandle);
-            _colorRboHandle = 0;
-            _depthRboHandle = 0;
             return false;
         }
 
+        _lockedInteropHandle = entry.InteropHandle;
+
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, _fboHandle);
         GL.FramebufferRenderbuffer(
             FramebufferTarget.Framebuffer,
             FramebufferAttachment.ColorAttachment0,
             RenderbufferTarget.Renderbuffer,
-            _colorRboHandle);
-
-        GL.BindRenderbuffer(RenderbufferTarget.Renderbuffer, _depthRboHandle);
-        GL.RenderbufferStorage(RenderbufferTarget.Renderbuffer, RenderbufferStorage.Depth24Stencil8, PixelWidth, PixelHeight);
-        GL.FramebufferRenderbuffer(
-            FramebufferTarget.Framebuffer,
-            FramebufferAttachment.DepthAttachment,
-            RenderbufferTarget.Renderbuffer,
-            _depthRboHandle);
-        GL.FramebufferRenderbuffer(
-            FramebufferTarget.Framebuffer,
-            FramebufferAttachment.StencilAttachment,
-            RenderbufferTarget.Renderbuffer,
-            _depthRboHandle);
-
-        Wgl.DXLockObjectsNV(_glDxDeviceHandle, 1, new[] { _dxInteropColorHandle });
-
-        GL.BindFramebuffer(FramebufferTarget.Framebuffer, _fboHandle);
+            entry.ColorRbo);
         GL.Viewport(0, 0, PixelWidth, PixelHeight);
         GL.ClearColor(0f, 0f, 0f, 1f);
         GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
@@ -286,23 +373,10 @@ public sealed unsafe class MpvGlRenderHost : IDisposable
 
         GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
 
-        if (_dxInteropColorHandle != nint.Zero)
+        if (_lockedInteropHandle != nint.Zero)
         {
-            Wgl.DXUnlockObjectsNV(_glDxDeviceHandle, 1, new[] { _dxInteropColorHandle });
-            Wgl.DXUnregisterObjectNV(_glDxDeviceHandle, _dxInteropColorHandle);
-            _dxInteropColorHandle = nint.Zero;
-        }
-
-        if (_colorRboHandle != 0)
-        {
-            GL.DeleteRenderbuffer(_colorRboHandle);
-            _colorRboHandle = 0;
-        }
-
-        if (_depthRboHandle != 0)
-        {
-            GL.DeleteRenderbuffer(_depthRboHandle);
-            _depthRboHandle = 0;
+            Wgl.DXUnlockObjectsNV(_glDxDeviceHandle, 1, new[] { _lockedInteropHandle });
+            _lockedInteropHandle = nint.Zero;
         }
 
         _swapChain->Present(0, 0);
@@ -319,24 +393,7 @@ public sealed unsafe class MpvGlRenderHost : IDisposable
         try
         {
             _glContext?.MakeCurrent();
-
-            if (_dxInteropColorHandle != nint.Zero && _glDxDeviceHandle != nint.Zero)
-            {
-                Wgl.DXUnregisterObjectNV(_glDxDeviceHandle, _dxInteropColorHandle);
-                _dxInteropColorHandle = nint.Zero;
-            }
-
-            if (_colorRboHandle != 0)
-            {
-                GL.DeleteRenderbuffer(_colorRboHandle);
-                _colorRboHandle = 0;
-            }
-
-            if (_depthRboHandle != 0)
-            {
-                GL.DeleteRenderbuffer(_depthRboHandle);
-                _depthRboHandle = 0;
-            }
+            ClearRenderTargets();
 
             if (_fboHandle != 0)
             {

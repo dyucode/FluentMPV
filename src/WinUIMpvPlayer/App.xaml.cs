@@ -7,6 +7,7 @@ namespace WinUIMpvPlayer;
 public partial class App : Application
 {
     private MainWindow? _mainWindow;
+    private SingleInstanceManager? _singleInstance;
 
     public App()
     {
@@ -19,14 +20,35 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        AppLogger.Info("Application launched.");
-        var cmdArgs = Environment.GetCommandLineArgs();
-        var initialFiles = cmdArgs
+        var rawArgs = Environment.GetCommandLineArgs()
             .Skip(1)
             .Where(a => !string.IsNullOrWhiteSpace(a))
             .ToArray();
 
+        _singleInstance = new SingleInstanceManager();
+        var isPrimary = _singleInstance.TryInitializeAsPrimary(rawArgs, remoteArgs =>
+        {
+            _mainWindow?.DispatcherQueue.TryEnqueue(() =>
+            {
+                _mainWindow.HandleExternalActivation(remoteArgs);
+            });
+        });
+
+        if (!isPrimary)
+        {
+            AppLogger.Info("Forwarded launch arguments to existing FluentMPV instance. Exiting secondary process.");
+            _singleInstance.Dispose();
+            Environment.Exit(0);
+            return;
+        }
+
+        var initialFiles = rawArgs
+            .Where(a => !string.Equals(a, "--new-window", StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+
+        AppLogger.Info("Application launched (primary instance).");
         _mainWindow = new MainWindow(initialFiles);
+        _mainWindow.Closed += (_, _) => _singleInstance?.Dispose();
         _mainWindow.Activate();
         AppLogger.Info($"MainWindow activated (args={initialFiles.Length}).");
     }

@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
+using Windows.Media;
 using Windows.Storage;
 using Windows.Storage.Pickers;
 using Windows.System;
@@ -37,6 +38,10 @@ public sealed partial class MainWindow : Window
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _osdTimer;
 
     private AppWindow? _appWindow;
+    private nint _hwnd;
+    private SystemMediaTransportControls? _smtc;
+    private IReadOnlyList<TrackItem> _cachedAudioTracks = Array.Empty<TrackItem>();
+    private IReadOnlyList<TrackItem> _cachedSubTracks = Array.Empty<TrackItem>();
     private int _currentPlaylistIndex = -1;
     private string? _currentMediaPath;
     private double? _pendingResumeSeconds;
@@ -48,6 +53,7 @@ public sealed partial class MainWindow : Window
     private bool _isUpdatingVideoControls;
     private bool _isPointerOverControls;
     private bool _isFullscreen;
+    private bool _isPipMode;
     private bool _isAlwaysOnTop;
     private bool _isSeekDragging;
     private double _subDelayTotal;
@@ -77,6 +83,7 @@ public sealed partial class MainWindow : Window
         SeekSlider.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, _) => FinishSeekDrag()), true);
 
         InitializeEngine();
+        Activated += MainWindow_Activated;
         Closed += MainWindow_Closed;
         RootGrid.Loaded += MainWindow_Loaded;
     }
@@ -96,8 +103,8 @@ public sealed partial class MainWindow : Window
             // Fallback to solid dark background if Mica unavailable
         }
 
-        var hwnd = WindowNative.GetWindowHandle(this);
-        var windowId = Win32Interop.GetWindowIdFromWindow(hwnd);
+        _hwnd = WindowNative.GetWindowHandle(this);
+        var windowId = Win32Interop.GetWindowIdFromWindow(_hwnd);
         _appWindow = AppWindow.GetFromWindowId(windowId);
 
         if (_appWindow != null)
@@ -166,11 +173,59 @@ public sealed partial class MainWindow : Window
             RefreshRecentHistory();
         }
 
+        _smtc = SystemIntegration.TryInitializeSmtc(
+            _hwnd,
+            onPlay: () => DispatcherQueue.TryEnqueue(() => _engine.SetPaused(false)),
+            onPause: () => DispatcherQueue.TryEnqueue(() => _engine.SetPaused(true)),
+            onNext: () => DispatcherQueue.TryEnqueue(() => NextItemButton_Click(this, new RoutedEventArgs())),
+            onPrevious: () => DispatcherQueue.TryEnqueue(() => PrevItemButton_Click(this, new RoutedEventArgs())));
+
+        _ = LoadBrandImageAsync();
         RootGrid.Focus(FocusState.Programmatic);
+    }
+
+    private async Task LoadBrandImageAsync()
+    {
+        try
+        {
+            var pngPath = Path.Combine(AppContext.BaseDirectory, "FluentMPV.png");
+            if (!File.Exists(pngPath)) return;
+            using var fs = File.OpenRead(pngPath);
+            var bmp = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage();
+            await bmp.SetSourceAsync(fs.AsRandomAccessStream());
+            WelcomeBrandImage.Source = bmp;
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error("Failed to load WelcomeBrandImage", ex);
+        }
+    }
+
+    public void HandleExternalActivation(string[] remoteArgs)
+    {
+        SystemIntegration.SetCursorHidden(false);
+        SystemIntegration.BringWindowToFront(_hwnd);
+        var files = remoteArgs
+            .Where(a => !string.IsNullOrWhiteSpace(a) && !a.StartsWith("--", StringComparison.Ordinal))
+            .ToArray();
+        if (files.Length > 0)
+        {
+            OpenPaths(files);
+        }
+    }
+
+    private void MainWindow_Activated(object sender, WindowActivatedEventArgs args)
+    {
+        if (args.WindowActivationState == WindowActivationState.Deactivated)
+        {
+            SystemIntegration.SetCursorHidden(false);
+        }
     }
 
     private void MainWindow_Closed(object sender, WindowEventArgs args)
     {
+        SystemIntegration.SetCursorHidden(false);
+        SystemIntegration.SetKeepDisplayAwake(false);
         SaveCurrentHistory(force: true);
         _autoHideTimer.Stop();
         _osdTimer.Stop();
@@ -210,6 +265,9 @@ public sealed partial class MainWindow : Window
         DispatcherQueue.TryEnqueue(() =>
         {
             PlayPauseIcon.Glyph = isPaused ? "\uE768" : "\uE769";
+            SystemIntegration.SetKeepDisplayAwake(_engine.HasMedia && !isPaused);
+            SystemIntegration.UpdateSmtcMetadata(_smtc, TitleText.Text, isPaused, _engine.HasMedia);
+
             if (isPaused)
             {
                 SaveCurrentHistory(force: true);
@@ -269,6 +327,7 @@ public sealed partial class MainWindow : Window
             var display = string.IsNullOrWhiteSpace(title) ? "FluentMPV" : title;
             TitleText.Text = display;
             Title = $"{display} — FluentMPV";
+            SystemIntegration.UpdateSmtcMetadata(_smtc, display, _engine.IsPaused, _engine.HasMedia);
         });
     }
 
@@ -294,6 +353,8 @@ public sealed partial class MainWindow : Window
     {
         DispatcherQueue.TryEnqueue(() =>
         {
+            _cachedAudioTracks = audioTracks;
+            _cachedSubTracks = subTracks;
             _isUpdatingTrackCombos = true;
 
             AudioTrackCombo.ItemsSource = audioTracks;
@@ -320,6 +381,8 @@ public sealed partial class MainWindow : Window
         {
             _subDelayTotal = 0;
             WelcomeOverlay.Visibility = Visibility.Collapsed;
+            SystemIntegration.SetKeepDisplayAwake(!_engine.IsPaused);
+            SystemIntegration.UpdateSmtcMetadata(_smtc, TitleText.Text, _engine.IsPaused, true);
             if (_pendingResumeSeconds is double resumeSec && resumeSec >= 5.0)
             {
                 _pendingResumeSeconds = null;
@@ -341,6 +404,7 @@ public sealed partial class MainWindow : Window
             }
             else
             {
+                SystemIntegration.SetKeepDisplayAwake(false);
                 ShowChrome(keepVisible: true);
             }
         });
@@ -488,6 +552,7 @@ public sealed partial class MainWindow : Window
     // --- Chrome Auto-Hide & OSD ---
     private void ShowChrome(bool keepVisible = false)
     {
+        SystemIntegration.SetCursorHidden(false);
         TopChrome.Opacity = 1;
         if (_engine.HasMedia)
         {
@@ -527,6 +592,7 @@ public sealed partial class MainWindow : Window
         TopChrome.Opacity = 0;
         FloatingOsc.Opacity = 0;
         FloatingOsc.IsHitTestVisible = false;
+        SystemIntegration.SetCursorHidden(true);
     }
 
     private void ShowOsd(string glyph, string text)
@@ -546,6 +612,7 @@ public sealed partial class MainWindow : Window
 
     private void RootGrid_PointerExited(object sender, PointerRoutedEventArgs e)
     {
+        SystemIntegration.SetCursorHidden(false);
         if (_engine.HasMedia && !_engine.IsPaused && SideDrawer.Visibility == Visibility.Collapsed)
         {
             _autoHideTimer.Stop();
@@ -680,6 +747,11 @@ public sealed partial class MainWindow : Window
                 e.Handled = true;
                 break;
 
+            case VirtualKey.P:
+                TogglePipMode();
+                e.Handled = true;
+                break;
+
             case VirtualKey.Escape:
                 if (SideDrawer.Visibility == Visibility.Visible)
                 {
@@ -689,6 +761,10 @@ public sealed partial class MainWindow : Window
                 else if (_isFullscreen)
                 {
                     ToggleFullscreen();
+                }
+                else if (_isPipMode)
+                {
+                    TogglePipMode();
                 }
                 e.Handled = true;
                 break;
@@ -869,6 +945,35 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void PipButton_Click(object sender, RoutedEventArgs e) => TogglePipMode();
+
+    private void TogglePipMode()
+    {
+        if (_appWindow == null) return;
+
+        if (_isFullscreen)
+        {
+            _isFullscreen = false;
+            FullscreenIcon.Glyph = "\uE740";
+        }
+
+        _isPipMode = !_isPipMode;
+        if (_isPipMode)
+        {
+            _appWindow.SetPresenter(AppWindowPresenterKind.CompactOverlay);
+            _appWindow.Resize(new SizeInt32(520, 294));
+            PipIcon.Glyph = "\uE740";
+            ShowOsd("\uE8A7", "Picture-in-Picture On");
+        }
+        else
+        {
+            _appWindow.SetPresenter(AppWindowPresenterKind.Default);
+            _appWindow.Resize(new SizeInt32(1440, 860));
+            PipIcon.Glyph = "\uE8A7";
+            ShowOsd("\uE8A7", "Picture-in-Picture Off");
+        }
+    }
+
     private void PinButton_Click(object sender, RoutedEventArgs e)
     {
         if (_appWindow?.Presenter is OverlappedPresenter overlapped)
@@ -886,9 +991,95 @@ public sealed partial class MainWindow : Window
     {
         if (_appWindow == null) return;
 
+        if (_isPipMode)
+        {
+            _isPipMode = false;
+            PipIcon.Glyph = "\uE8A7";
+        }
+
         _isFullscreen = !_isFullscreen;
         _appWindow.SetPresenter(_isFullscreen ? AppWindowPresenterKind.FullScreen : AppWindowPresenterKind.Default);
         FullscreenIcon.Glyph = _isFullscreen ? "\uE73F" : "\uE740";
+    }
+
+    // --- Context Menu ---
+    private void VideoContextMenu_Opening(object sender, object e)
+    {
+        SystemIntegration.SetCursorHidden(false);
+        ShowChrome(keepVisible: true);
+
+        CtxPlayPauseItem.Text = _engine.IsPaused ? "Play (Space)" : "Pause (Space)";
+        CtxPlayPauseItem.IsEnabled = _engine.HasMedia;
+
+        CtxAudioSubMenu.Items.Clear();
+        if (_cachedAudioTracks.Count == 0)
+        {
+            CtxAudioSubMenu.Items.Add(new MenuFlyoutItem { Text = "No audio tracks", IsEnabled = false });
+        }
+        else
+        {
+            foreach (var t in _cachedAudioTracks)
+            {
+                var item = new ToggleMenuFlyoutItem
+                {
+                    Text = t.DisplayName,
+                    IsChecked = t.IsSelected,
+                    Tag = t
+                };
+                item.Click += (s, _) =>
+                {
+                    if (s is ToggleMenuFlyoutItem mi && mi.Tag is TrackItem track)
+                    {
+                        _engine.SetAudioTrack(track.Id);
+                        ShowOsd("\uE767", $"Audio: {track.DisplayName}");
+                    }
+                };
+                CtxAudioSubMenu.Items.Add(item);
+            }
+        }
+
+        CtxSubtitlesSubMenu.Items.Clear();
+        if (_cachedSubTracks.Count == 0)
+        {
+            CtxSubtitlesSubMenu.Items.Add(new MenuFlyoutItem { Text = "No subtitles", IsEnabled = false });
+        }
+        else
+        {
+            foreach (var t in _cachedSubTracks)
+            {
+                var item = new ToggleMenuFlyoutItem
+                {
+                    Text = t.DisplayName,
+                    IsChecked = t.IsSelected,
+                    Tag = t
+                };
+                item.Click += (s, _) =>
+                {
+                    if (s is ToggleMenuFlyoutItem mi && mi.Tag is TrackItem track)
+                    {
+                        _engine.SetSubtitleTrack(track.Id);
+                        ShowOsd("\uED1E", track.Id == 0 ? "Subtitles Off" : $"Subtitle: {track.DisplayName}");
+                    }
+                };
+                CtxSubtitlesSubMenu.Items.Add(item);
+            }
+        }
+    }
+
+    private void CtxPreset_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuFlyoutItem mi && int.TryParse(mi.Tag?.ToString(), out int idx) && idx >= 0 && idx < PresetCombo.Items.Count)
+        {
+            PresetCombo.SelectedIndex = idx;
+        }
+    }
+
+    private void CtxAspect_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuFlyoutItem mi && int.TryParse(mi.Tag?.ToString(), out int idx) && idx >= 0 && idx < AspectCombo.Items.Count)
+        {
+            AspectCombo.SelectedIndex = idx;
+        }
     }
 
     // --- Side Drawer ---
@@ -1077,10 +1268,10 @@ public sealed partial class MainWindow : Window
     private void TakeScreenshotAndNotify()
     {
         var pictures = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
-        var folder = Path.Combine(pictures, "WinUIMpvPlayer");
+        var folder = Path.Combine(pictures, "FluentMPV");
         var file = Path.Combine(folder, $"shot_{DateTime.Now:yyyyMMdd_HHmmss}.png");
         _engine.TakeScreenshot(file);
-        ShowOsd("\uE722", $"Screenshot saved to Pictures\\WinUIMpvPlayer");
+        ShowOsd("\uE722", "Screenshot saved to Pictures\\FluentMPV");
     }
 
     private void PlaylistListView_ItemClick(object sender, ItemClickEventArgs e)

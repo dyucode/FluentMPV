@@ -51,11 +51,12 @@ macOS has **IINA** — a gorgeous, native, modern video player built on `libmpv`
 
 ## Features
 
-- **Zero-Copy GPU Bridge (`WGL_NV_DX_interop2`)**: Renders `libmpv`'s OpenGL framebuffer directly into a WinUI 3 Direct3D 11 `SwapChainPanel` with Per-Monitor V2 high-DPI scaling. Native XAML Acrylic blur and animations float seamlessly over 4K 60/120fps video without flicker or airspace bugs.
-- **Immersive Borderless Chrome**: Custom transparent titlebar with live video resolution badge (`4K · 3840×2160`) and automatic idle fade-out after 2.4 seconds.
-- **IINA-Inspired Floating Glass OSC**: Centered translucent Acrylic capsule with timeline scrubbing, volume boost (up to 150%), quick skip (`-10s` / `+30s`), playback speed menu (`0.5x`–`3.0x`), always-on-top pin, and true fullscreen mode.
-- **Glass Side Drawer**: Switch audio & subtitle tracks live, load external `.srt`/`.ass`/`.vtt` subtitles (or drag & drop directly onto the video), fine-tune subtitle delay (`±0.1s`), and manage multi-file playlists.
-- **Smart Playback Defaults**: Hardware decoding (`hwdec=auto-safe`), pitch-corrected speed scaling, fuzzy subtitle matching, `keep-open` on EOF, one-key screenshots, and `yt-dlp` network stream URL playback.
+- **Zero-Copy GPU Bridge (`WGL_NV_DX_interop2` + Cached Interop Buffers)**: Renders `libmpv`'s OpenGL framebuffer directly into a WinUI 3 Direct3D 11 `SwapChainPanel` with Per-Monitor V2 high-DPI scaling and persistent backbuffer/depth caching (zero per-frame VRAM churn). Native XAML Acrylic blur and animations float seamlessly over 4K 60/120fps video without flicker or airspace bugs.
+- **Immersive Borderless Chrome & OS Polish**: Custom transparent titlebar with live video resolution badge (`4K · 3840×2160`), automatic idle chrome & mouse cursor hide after 2.4 seconds, display sleep inhibition during active playback, and `<5ms` Named-Pipe single-instance window reuse when opening files from Explorer.
+- **IINA-Inspired Floating Glass OSC & Picture-in-Picture**: Centered translucent Acrylic capsule with timeline scrubbing, volume boost (up to 150%), quick skip (`-10s` / `+30s`), playback speed menu (`0.5x`–`3.0x`), Picture-in-Picture mini player (`CompactOverlay`, `P`), always-on-top pin, and true fullscreen mode.
+- **Full Right-Click Context Menu & Windows SMTC**: Right-click anywhere on the video for instant track switching (with live active checkmarks), visual presets, aspect ratios, speed, and PiP. Full Windows 11 `SystemMediaTransportControls` integration supports hardware media keys and Windows Volume Flyout metadata.
+- **Glass Side Drawer**: Switch audio & subtitle tracks live, load external `.srt`/`.ass`/`.vtt` subtitles (or drag & drop directly onto the video), fine-tune subtitle delay (`±0.1s`), adjust 5 shader presets & Color EQ, and manage natural-sorted folder playlists.
+- **Smart Playback Defaults**: Hardware decoding (`hwdec=auto-safe`), pitch-corrected speed scaling, auto-resume watch history, fuzzy subtitle matching, `keep-open` on EOF, one-key screenshots (`Pictures\FluentMPV`), and `yt-dlp` network stream URL playback.
 
 ---
 
@@ -101,7 +102,7 @@ cd FluentMPV
 # 3. Build & launch directly
 dotnet run --project src\WinUIMpvPlayer\WinUIMpvPlayer.csproj -c Release -r win-x64
 
-# 4. (Optional) Build self-contained Windows Installer (dist\FluentMPV-Setup-0.1.0-x64.exe)
+# 4. (Optional) Build self-contained Windows Installer (dist\FluentMPV-Setup-0.3.0-x64.exe)
 .\scripts\build-installer.ps1
 ```
 
@@ -116,10 +117,11 @@ dotnet run --project src\WinUIMpvPlayer\WinUIMpvPlayer.csproj -c Release -r win-
 | `↑` / `↓` or Mouse Wheel | Adjust Volume `±5%` (0%–150%) |
 | `M` | Toggle Mute |
 | `F` / `Enter` / Double-Click | Toggle Fullscreen |
-| `Esc` | Close Drawer / Exit Fullscreen |
+| `P` | Toggle Picture-in-Picture Mini Player (`CompactOverlay`) |
+| `Esc` | Close Drawer / Exit PiP or Fullscreen |
 | `,` / `.` | Frame Step Backward / Forward |
 | `[` / `]` / `Backspace` | Decrease / Increase / Reset Speed (`1.0x`) |
-| `S` | Save Screenshot (`Pictures\WinUIMpvPlayer`) |
+| `S` | Save Screenshot (`Pictures\FluentMPV`) |
 | `Ctrl+O` / `Ctrl+U` | Open Local File / Open Network Stream URL |
 
 ---
@@ -134,6 +136,7 @@ We are committed to keeping **FluentMPV** ultra-lightweight while adding the hig
 - [x] **Auto-Resume & Continue Watching History** (remember exact timestamps per file)
 - [x] **Auto-Folder Playlist** (Windows natural sort — `EP2` before `EP10` — auto-queued from sibling files)
 - [x] **One-Click Visual Presets & Video Equalizer** (Cinema HDR BT.2390, Anime Crisp, Vivid, Aspect Ratio, Rotate, Color EQ)
+- [x] **Native OS Polish (`v0.3.0`)**: Single-Instance window reuse (`<5ms` Named Pipe), Display Sleep Inhibition, Cursor Auto-Hide, Picture-in-Picture (`CompactOverlay`), Right-Click Context Menu, and Windows 11 SMTC Media Keys
 - [ ] **Instant Seekbar Thumbnail Previews** (smooth hover previews without slowing playback)
 - [ ] **Dual Subtitles & Custom Subtitle Styling** (size, font, position, secondary track)
 - [ ] **Direct NAS & Cloud Streaming** (WebDAV / SMB / Emby / Jellyfin direct playback)

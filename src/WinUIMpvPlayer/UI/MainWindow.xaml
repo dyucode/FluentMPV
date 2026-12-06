@@ -24,7 +24,71 @@
             HorizontalAlignment="Stretch"
             VerticalAlignment="Stretch"
             DoubleTapped="VideoSurface_DoubleTapped"
-            Tapped="VideoSurface_Tapped" />
+            Tapped="VideoSurface_Tapped">
+            <rendering:MpvVideoView.ContextFlyout>
+                <MenuFlyout x:Name="VideoContextMenu" Opening="VideoContextMenu_Opening">
+                    <MenuFlyoutItem x:Name="CtxPlayPauseItem" Text="Play / Pause" Click="PlayPauseButton_Click">
+                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE768;" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutSeparator />
+                    <MenuFlyoutItem Text="Open Video... (Ctrl+O)" Click="OpenFileButton_Click">
+                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8E5;" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="Open Stream URL... (Ctrl+U)" Click="OpenUrlButton_Click">
+                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE774;" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="Load External Subtitle..." Click="LoadSubtitleButton_Click">
+                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xED1E;" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutSeparator />
+                    <MenuFlyoutSubItem x:Name="CtxAudioSubMenu" Text="Audio Track">
+                        <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE767;" /></MenuFlyoutSubItem.Icon>
+                    </MenuFlyoutSubItem>
+                    <MenuFlyoutSubItem x:Name="CtxSubtitlesSubMenu" Text="Subtitles">
+                        <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xED1E;" /></MenuFlyoutSubItem.Icon>
+                    </MenuFlyoutSubItem>
+                    <MenuFlyoutSubItem Text="Visual Preset">
+                        <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE790;" /></MenuFlyoutSubItem.Icon>
+                        <MenuFlyoutItem Text="Balanced (Default)" Click="CtxPreset_Click" Tag="0" />
+                        <MenuFlyoutItem Text="Cinema HDR (BT.2390 + Deband)" Click="CtxPreset_Click" Tag="1" />
+                        <MenuFlyoutItem Text="Anime Crisp (Lanczos + Sharpen)" Click="CtxPreset_Click" Tag="2" />
+                        <MenuFlyoutItem Text="Vivid Color" Click="CtxPreset_Click" Tag="3" />
+                        <MenuFlyoutItem Text="Low Power" Click="CtxPreset_Click" Tag="4" />
+                    </MenuFlyoutSubItem>
+                    <MenuFlyoutSubItem Text="Aspect Ratio">
+                        <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE799;" /></MenuFlyoutSubItem.Icon>
+                        <MenuFlyoutItem Text="Auto" Click="CtxAspect_Click" Tag="0" />
+                        <MenuFlyoutItem Text="16:9" Click="CtxAspect_Click" Tag="1" />
+                        <MenuFlyoutItem Text="4:3" Click="CtxAspect_Click" Tag="2" />
+                        <MenuFlyoutItem Text="2.35:1 Cinema" Click="CtxAspect_Click" Tag="3" />
+                        <MenuFlyoutItem Text="Fill (Stretch)" Click="CtxAspect_Click" Tag="4" />
+                    </MenuFlyoutSubItem>
+                    <MenuFlyoutSubItem Text="Playback Speed">
+                        <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xEC4A;" /></MenuFlyoutSubItem.Icon>
+                        <MenuFlyoutItem Text="0.5x" Click="SpeedMenu_Click" Tag="0.5" />
+                        <MenuFlyoutItem Text="0.75x" Click="SpeedMenu_Click" Tag="0.75" />
+                        <MenuFlyoutItem Text="1.0x (Normal)" Click="SpeedMenu_Click" Tag="1.0" />
+                        <MenuFlyoutItem Text="1.25x" Click="SpeedMenu_Click" Tag="1.25" />
+                        <MenuFlyoutItem Text="1.5x" Click="SpeedMenu_Click" Tag="1.5" />
+                        <MenuFlyoutItem Text="2.0x" Click="SpeedMenu_Click" Tag="2.0" />
+                        <MenuFlyoutItem Text="3.0x" Click="SpeedMenu_Click" Tag="3.0" />
+                    </MenuFlyoutSubItem>
+                    <MenuFlyoutSeparator />
+                    <MenuFlyoutItem Text="Picture-in-Picture Mini Mode (P)" Click="PipButton_Click">
+                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A7;" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="Always on Top" Click="PinButton_Click">
+                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE718;" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="Fullscreen (F)" Click="FullscreenButton_Click">
+                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE740;" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="Save Screenshot (S)" Click="ScreenshotButton_Click">
+                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE722;" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                </MenuFlyout>
+            </rendering:MpvVideoView.ContextFlyout>
+        </rendering:MpvVideoView>
 
         <!-- Layer 2: Welcome / Empty state (shown when no media is loaded) -->
         <Grid
@@ -48,27 +112,12 @@
                 BorderThickness="1"
                 MaxWidth="460">
                 <StackPanel Spacing="18" HorizontalAlignment="Center">
-                    <!-- Minimalist glowing badge -->
-                    <Border
-                        Width="68"
-                        Height="68"
-                        CornerRadius="18"
-                        HorizontalAlignment="Center"
-                        BorderThickness="1"
-                        BorderBrush="#33FFFFFF">
-                        <Border.Background>
-                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                <GradientStop Color="#3B82F6" Offset="0" />
-                                <GradientStop Color="#6366F1" Offset="0.55" />
-                                <GradientStop Color="#8B5CF6" Offset="1" />
-                            </LinearGradientBrush>
-                        </Border.Background>
-                        <FontIcon
-                            Glyph="&#xE768;"
-                            FontSize="28"
-                            Foreground="White"
-                            Margin="3,0,0,0" />
-                    </Border>
+                    <!-- Layered Acrylic Glass Prism Brand Icon -->
+                    <Image
+                        x:Name="WelcomeBrandImage"
+                        Width="72"
+                        Height="72"
+                        HorizontalAlignment="Center" />
 
                     <StackPanel Spacing="6" HorizontalAlignment="Center">
                         <TextBlock
@@ -439,6 +488,14 @@
                             Click="PlaylistDrawerButton_Click"
                             ToolTipService.ToolTip="Playlist">
                             <FontIcon Glyph="&#xE90B;" FontSize="14" />
+                        </Button>
+
+                        <Button
+                            x:Name="PipButton"
+                            Style="{StaticResource OscIconButtonStyle}"
+                            Click="PipButton_Click"
+                            ToolTipService.ToolTip="Picture-in-Picture Mini Player (P)">
+                            <FontIcon x:Name="PipIcon" Glyph="&#xE8A7;" FontSize="14" />
                         </Button>
 
                         <Button
