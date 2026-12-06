@@ -9,8 +9,9 @@
 [![Engine](https://img.shields.io/badge/Engine-libmpv%20%2B%20Zero--Copy%20GPU-8B5CF6?style=flat-square)](https://mpv.io/)
 [![Runtime](https://img.shields.io/badge/.NET-8.0-512BD4?style=flat-square&logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
 [![License](https://img.shields.io/badge/License-GPL--3.0-10B981?style=flat-square)](LICENSE)
+[![Zero Ads](https://img.shields.io/badge/Ads%20%26%20Telemetry-Zero%20%E2%80%94%20Forever%20Free-22C55E?style=flat-square)](#)
 
-**Zero-copy GPU rendering · True Acrylic & Mica glass UI · Out-of-the-box 4K HDR & hardware acceleration · 100% ad-free & open source**
+**100% Ad-Free · Zero Telemetry · Zero Bundled Crapware · Zero-Copy GPU Rendering · True Acrylic & Mica Glass UI · Out-of-the-Box 4K HDR**
 
 </div>
 
@@ -24,6 +25,8 @@
 </div>
 
 > *Left: Native Windows 11 dark glass welcome screen. Right: Floating Acrylic On-Screen Controller (OSC) & titlebar chrome seamlessly layered over hardware-decoded video via zero-copy `WGL_NV_DX_interop2` + `SwapChainPanel` — zero Win32 airspace clipping.*
+
+> **Pure & Respectful Software Guarantee**: **FluentMPV** contains **zero ads**, **zero pop-ups**, **zero telemetry/tracking**, and **zero bundled software** — completely free and open source under GPL-3.0, forever.
 
 ---
 
@@ -127,11 +130,12 @@ We are committed to keeping **FluentMPV** ultra-lightweight while adding the hig
 
 - [x] Zero-copy `libmpv` + WinUI 3 `SwapChainPanel` rendering
 - [x] IINA-inspired floating Acrylic OSC, glass drawer, OSD feedback pills & drag-and-drop
-- [ ] **Auto-Resume & Watch History** (remember exact playback timestamps per file)
+- [x] **Windows 11 Self-Contained Installer & Default App Registration** (24 media formats)
+- [x] **Auto-Resume & Continue Watching History** (remember exact timestamps per file)
+- [x] **Auto-Folder Playlist** (Windows natural sort — `EP2` before `EP10` — auto-queued from sibling files)
+- [x] **One-Click Visual Presets & Video Equalizer** (Cinema HDR BT.2390, Anime Crisp, Vivid, Aspect Ratio, Rotate, Color EQ)
 - [ ] **Instant Seekbar Thumbnail Previews** (smooth hover previews without slowing playback)
-- [ ] **Auto-Folder Playlist** (automatically queue episodes in natural order from the same folder)
-- [ ] **One-Click Visual Presets** (Anime4K / FSRCNNX GLSL shaders, HDR/Dolby Vision presets, RTX VSR)
-- [ ] **Dual Subtitles & Subtitle Styling** (size, font, position, secondary track)
+- [ ] **Dual Subtitles & Custom Subtitle Styling** (size, font, position, secondary track)
 - [ ] **Direct NAS & Cloud Streaming** (WebDAV / SMB / Emby / Jellyfin direct playback)
 - [ ] **Optional Modular AI Subtitle Plugin** (on-demand Whisper/LLM bilingual subtitles without bloating core)
 

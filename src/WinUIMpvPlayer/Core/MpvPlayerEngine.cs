@@ -354,6 +354,96 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
         MpvNative.CommandAsync(_mpvHandle, 0, "add", "sub-delay", deltaSeconds.ToString("F3", CultureInfo.InvariantCulture));
     }
 
+    public void ApplyVisualPreset(string preset)
+    {
+        if (!IsInitialized) return;
+
+        // Reset custom EQ / sharpen before applying preset
+        SetPropertyDouble("brightness", 0);
+        SetPropertyDouble("contrast", 0);
+        SetPropertyDouble("saturation", 0);
+        SetPropertyDouble("gamma", 0);
+        MpvNative.SetPropertyString(_mpvHandle, "sharpen", "0");
+
+        switch (preset)
+        {
+            case "cinema-hdr":
+                MpvNative.SetPropertyString(_mpvHandle, "scale", "spline36");
+                MpvNative.SetPropertyString(_mpvHandle, "cscale", "spline36");
+                MpvNative.SetPropertyString(_mpvHandle, "dscale", "mitchell");
+                MpvNative.SetPropertyString(_mpvHandle, "deband", "yes");
+                MpvNative.SetPropertyString(_mpvHandle, "tone-mapping", "bt.2390");
+                MpvNative.SetPropertyString(_mpvHandle, "hdr-compute-peak", "yes");
+                break;
+
+            case "anime-crisp":
+                MpvNative.SetPropertyString(_mpvHandle, "scale", "ewa_lanczossharp");
+                MpvNative.SetPropertyString(_mpvHandle, "cscale", "ewa_lanczossharp");
+                MpvNative.SetPropertyString(_mpvHandle, "deband", "yes");
+                MpvNative.SetPropertyString(_mpvHandle, "sharpen", "0.35");
+                SetPropertyDouble("saturation", 5);
+                break;
+
+            case "vivid":
+                MpvNative.SetPropertyString(_mpvHandle, "scale", "spline36");
+                MpvNative.SetPropertyString(_mpvHandle, "deband", "yes");
+                SetPropertyDouble("contrast", 6);
+                SetPropertyDouble("saturation", 14);
+                SetPropertyDouble("gamma", 3);
+                break;
+
+            case "low-power":
+                MpvNative.SetPropertyString(_mpvHandle, "scale", "bilinear");
+                MpvNative.SetPropertyString(_mpvHandle, "cscale", "bilinear");
+                MpvNative.SetPropertyString(_mpvHandle, "deband", "no");
+                MpvNative.SetPropertyString(_mpvHandle, "hdr-compute-peak", "no");
+                break;
+
+            default: // balanced
+                MpvNative.SetPropertyString(_mpvHandle, "scale", "bilinear");
+                MpvNative.SetPropertyString(_mpvHandle, "cscale", "bilinear");
+                MpvNative.SetPropertyString(_mpvHandle, "deband", "no");
+                MpvNative.SetPropertyString(_mpvHandle, "tone-mapping", "auto");
+                break;
+        }
+    }
+
+    public void SetAspectRatio(string aspect)
+    {
+        if (!IsInitialized) return;
+        if (aspect == "stretch")
+        {
+            MpvNative.SetPropertyString(_mpvHandle, "keepaspect", "no");
+            MpvNative.SetPropertyString(_mpvHandle, "video-aspect-override", "-1");
+        }
+        else
+        {
+            MpvNative.SetPropertyString(_mpvHandle, "keepaspect", "yes");
+            MpvNative.SetPropertyString(_mpvHandle, "video-aspect-override", aspect == "auto" ? "-1" : aspect);
+        }
+    }
+
+    public void SetVideoRotate(int degrees)
+    {
+        if (!IsInitialized) return;
+        var norm = ((degrees % 360) + 360) % 360;
+        MpvNative.SetPropertyString(_mpvHandle, "video-rotate", norm.ToString(CultureInfo.InvariantCulture));
+    }
+
+    public void SetVideoEq(string prop, double value)
+    {
+        if (!IsInitialized) return;
+        SetPropertyDouble(prop, Math.Clamp(value, -50, 50));
+    }
+
+    public void ResetVideoAdjustments()
+    {
+        if (!IsInitialized) return;
+        ApplyVisualPreset("balanced");
+        SetAspectRatio("auto");
+        SetVideoRotate(0);
+    }
+
     public void TakeScreenshot(string destinationFilePath)
     {
         if (!IsInitialized || !HasMedia) return;

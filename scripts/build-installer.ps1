@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "0.1.0"
+    [string]$Version = "0.2.0"
 )
 
 $ErrorActionPreference = "Stop"
@@ -48,7 +48,16 @@ $isccCandidates = @(
 )
 $iscc = $isccCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $iscc) {
-    throw "Inno Setup (ISCC.exe) not found. Install Inno Setup 6/7 from https://jrsoftware.org/isinfo.php"
+    Write-Host "Inno Setup not found. Installing Inno Setup 7 (user-level)..." -ForegroundColor Yellow
+    $setup = Join-Path $env:TEMP "innosetup-7.1.1-x64.exe"
+    $dir = "$env:LOCALAPPDATA\Programs\Inno Setup 7"
+    curl.exe -L -sS -o $setup "https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe"
+    Start-Process -FilePath $setup -ArgumentList "/CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$dir`"" -Wait
+    Remove-Item $setup -Force -ErrorAction SilentlyContinue
+    $iscc = Join-Path $dir "ISCC.exe"
+}
+if (-not (Test-Path $iscc)) {
+    throw "Inno Setup (ISCC.exe) installation failed."
 }
 
 Write-Host "Building Windows installer via $iscc..." -ForegroundColor Cyan

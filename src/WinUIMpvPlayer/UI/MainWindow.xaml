@@ -137,6 +137,38 @@
                         TextWrapping="Wrap"
                         TextAlignment="Center"
                         Visibility="Collapsed" />
+
+                    <!-- Continue Watching / Recent History -->
+                    <StackPanel x:Name="RecentHistorySection" Spacing="6" Margin="0,4,0,0" Visibility="Collapsed">
+                        <Border Height="1" Background="#1AFFFFFF" Margin="0,2,0,4" />
+                        <TextBlock Text="CONTINUE WATCHING" FontSize="10.5" FontWeight="SemiBold" Foreground="#88FFFFFF" />
+                        <ListView
+                            x:Name="RecentHistoryList"
+                            SelectionMode="None"
+                            IsItemClickEnabled="True"
+                            ItemClick="RecentHistoryList_ItemClick"
+                            MaxHeight="168">
+                            <ListView.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Padding="2,5" RowSpacing="4">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+                                        <Grid Grid.Row="0" ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="{Binding DisplayName}" FontSize="12" Foreground="#EEFFFFFF" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Grid.Column="1" Text="{Binding SubtitleText}" FontSize="11" Foreground="#88FFFFFF" FontFamily="Cascadia Mono, Consolas, Segoe UI" />
+                                        </Grid>
+                                        <ProgressBar Grid.Row="1" Minimum="0" Maximum="100" Value="{Binding ProgressPercent}" Height="3" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                    </StackPanel>
                 </StackPanel>
             </Border>
         </Grid>
@@ -451,22 +483,30 @@
 
                 <!-- Drawer Header Tabs -->
                 <Grid Grid.Row="0" Margin="0,0,0,14">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
                         <Button
                             x:Name="TabTracksBtn"
                             Content="Tracks"
                             Click="TabTracksBtn_Click"
                             CornerRadius="8"
-                            Padding="12,6"
-                            FontSize="12.5"
+                            Padding="10,6"
+                            FontSize="12"
+                            FontWeight="SemiBold" />
+                        <Button
+                            x:Name="TabVideoBtn"
+                            Content="Video"
+                            Click="TabVideoBtn_Click"
+                            CornerRadius="8"
+                            Padding="10,6"
+                            FontSize="12"
                             FontWeight="SemiBold" />
                         <Button
                             x:Name="TabPlaylistBtn"
                             Content="Playlist"
                             Click="TabPlaylistBtn_Click"
                             CornerRadius="8"
-                            Padding="12,6"
-                            FontSize="12.5"
+                            Padding="10,6"
+                            FontSize="12"
                             FontWeight="SemiBold" />
                     </StackPanel>
 
@@ -563,16 +603,112 @@
                     </StackPanel>
                 </ScrollViewer>
 
-                <!-- Tab 2: Playlist -->
+                <!-- Tab 2: Video Presets & Color Adjustments -->
+                <ScrollViewer x:Name="VideoPanel" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                    <StackPanel Spacing="14">
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="QUALITY &amp; SHADER PRESET" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
+                            <ComboBox
+                                x:Name="PresetCombo"
+                                HorizontalAlignment="Stretch"
+                                SelectedIndex="0"
+                                SelectionChanged="PresetCombo_SelectionChanged">
+                                <ComboBoxItem Content="Balanced (Default)" Tag="balanced" />
+                                <ComboBoxItem Content="Cinema HDR (BT.2390 + Spline36 + Deband)" Tag="cinema-hdr" />
+                                <ComboBoxItem Content="Anime Crisp (EWA Lanczos + Sharpen)" Tag="anime-crisp" />
+                                <ComboBoxItem Content="Vivid Color" Tag="vivid" />
+                                <ComboBoxItem Content="Low Power (Battery Saver)" Tag="low-power" />
+                            </ComboBox>
+                        </StackPanel>
+
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="ASPECT RATIO &amp; ROTATION" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <ComboBox
+                                    x:Name="AspectCombo"
+                                    Grid.Column="0"
+                                    HorizontalAlignment="Stretch"
+                                    SelectedIndex="0"
+                                    SelectionChanged="AspectCombo_SelectionChanged">
+                                    <ComboBoxItem Content="Auto" Tag="auto" />
+                                    <ComboBoxItem Content="16:9" Tag="16:9" />
+                                    <ComboBoxItem Content="4:3" Tag="4:3" />
+                                    <ComboBoxItem Content="2.35:1 Cinema" Tag="2.35:1" />
+                                    <ComboBoxItem Content="Fill (Stretch)" Tag="stretch" />
+                                </ComboBox>
+                                <Button Grid.Column="1" Click="RotateButton_Click" CornerRadius="8" ToolTipService.ToolTip="Rotate 90°">
+                                    <StackPanel Orientation="Horizontal" Spacing="5">
+                                        <FontIcon Glyph="&#xE7AD;" FontSize="13" />
+                                        <TextBlock x:Name="RotateText" Text="0°" FontSize="12" />
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+                        </StackPanel>
+
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="COLOR EQUALIZER" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="74" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Brightness" FontSize="12" Foreground="#CCFFFFFF" VerticalAlignment="Center" />
+                                <Slider x:Name="BrightnessSlider" Grid.Column="1" Minimum="-50" Maximum="50" Value="0" ValueChanged="EqSlider_ValueChanged" Tag="brightness" />
+                            </Grid>
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="74" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Contrast" FontSize="12" Foreground="#CCFFFFFF" VerticalAlignment="Center" />
+                                <Slider x:Name="ContrastSlider" Grid.Column="1" Minimum="-50" Maximum="50" Value="0" ValueChanged="EqSlider_ValueChanged" Tag="contrast" />
+                            </Grid>
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="74" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Saturation" FontSize="12" Foreground="#CCFFFFFF" VerticalAlignment="Center" />
+                                <Slider x:Name="SaturationSlider" Grid.Column="1" Minimum="-50" Maximum="50" Value="0" ValueChanged="EqSlider_ValueChanged" Tag="saturation" />
+                            </Grid>
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="74" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="Gamma" FontSize="12" Foreground="#CCFFFFFF" VerticalAlignment="Center" />
+                                <Slider x:Name="GammaSlider" Grid.Column="1" Minimum="-50" Maximum="50" Value="0" ValueChanged="EqSlider_ValueChanged" Tag="gamma" />
+                            </Grid>
+                            <Button HorizontalAlignment="Stretch" Click="ResetVideoButton_Click" CornerRadius="8" Margin="0,4,0,0">
+                                <TextBlock Text="Reset Video Adjustments" FontSize="12" />
+                            </Button>
+                        </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- Tab 3: Playlist -->
                 <Grid x:Name="PlaylistPanel" Grid.Row="1" Visibility="Collapsed" RowSpacing="10">
                     <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
+                    <TextBlock
+                        x:Name="PlaylistSummaryText"
+                        Grid.Row="0"
+                        Text="AUTO-FOLDER PLAYLIST"
+                        FontSize="10.5"
+                        FontWeight="SemiBold"
+                        Foreground="{StaticResource SubtleTextBrush}" />
+
                     <ListView
                         x:Name="PlaylistListView"
-                        Grid.Row="0"
+                        Grid.Row="1"
                         SelectionMode="Single"
                         ItemClick="PlaylistListView_ItemClick"
                         IsItemClickEnabled="True">
@@ -587,7 +723,7 @@
                         </ListView.ItemTemplate>
                     </ListView>
 
-                    <Grid Grid.Row="1" ColumnSpacing="8">
+                    <Grid Grid.Row="2" ColumnSpacing="8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />

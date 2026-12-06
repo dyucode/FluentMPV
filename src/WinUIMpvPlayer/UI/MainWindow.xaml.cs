@@ -31,15 +31,21 @@ public sealed partial class MainWindow : Window
     };
 
     private readonly MpvPlayerEngine _engine = new();
+    private readonly WatchHistoryStore _history = new();
     private readonly ObservableCollection<PlaylistEntry> _playlist = new();
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _autoHideTimer;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _osdTimer;
 
     private AppWindow? _appWindow;
     private int _currentPlaylistIndex = -1;
+    private string? _currentMediaPath;
+    private double? _pendingResumeSeconds;
+    private DateTimeOffset _lastHistorySaveUtc = DateTimeOffset.MinValue;
+    private int _rotationDegrees;
     private bool _isUpdatingSeekSlider;
     private bool _isUpdatingVolumeSlider;
     private bool _isUpdatingTrackCombos;
+    private bool _isUpdatingVideoControls;
     private bool _isPointerOverControls;
     private bool _isFullscreen;
     private bool _isAlwaysOnTop;
@@ -155,16 +161,47 @@ public sealed partial class MainWindow : Window
         {
             OpenPaths(_initialFiles);
         }
+        else
+        {
+            RefreshRecentHistory();
+        }
 
         RootGrid.Focus(FocusState.Programmatic);
     }
 
     private void MainWindow_Closed(object sender, WindowEventArgs args)
     {
+        SaveCurrentHistory(force: true);
         _autoHideTimer.Stop();
         _osdTimer.Stop();
         VideoView.Dispose();
         _engine.Dispose();
+    }
+
+    private void RefreshRecentHistory()
+    {
+        var recent = _history.GetRecent(4);
+        RecentHistoryList.ItemsSource = recent;
+        RecentHistorySection.Visibility = recent.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void SaveCurrentHistory(bool force = false)
+    {
+        if (!_engine.HasMedia || string.IsNullOrWhiteSpace(_currentMediaPath))
+        {
+            return;
+        }
+
+        if (!force && (DateTimeOffset.UtcNow - _lastHistorySaveUtc).TotalSeconds < 5.0)
+        {
+            return;
+        }
+
+        _lastHistorySaveUtc = DateTimeOffset.UtcNow;
+        var title = string.IsNullOrWhiteSpace(_engine.MediaTitle)
+            ? Path.GetFileName(_currentMediaPath)
+            : _engine.MediaTitle;
+        _history.SaveProgress(_currentMediaPath, title, _engine.Position, _engine.Duration);
     }
 
     // --- Engine Event Handlers ---
@@ -175,6 +212,7 @@ public sealed partial class MainWindow : Window
             PlayPauseIcon.Glyph = isPaused ? "\uE768" : "\uE769";
             if (isPaused)
             {
+                SaveCurrentHistory(force: true);
                 ShowChrome(keepVisible: true);
             }
             else
@@ -198,6 +236,7 @@ public sealed partial class MainWindow : Window
 
             CurrentTimeText.Text = FormatTime(position);
             DurationText.Text = FormatTime(duration);
+            SaveCurrentHistory(force: false);
         });
     }
 
@@ -281,6 +320,12 @@ public sealed partial class MainWindow : Window
         {
             _subDelayTotal = 0;
             WelcomeOverlay.Visibility = Visibility.Collapsed;
+            if (_pendingResumeSeconds is double resumeSec && resumeSec >= 5.0)
+            {
+                _pendingResumeSeconds = null;
+                _engine.SeekAbsolute(resumeSec);
+                ShowOsd("\uE81C", $"Resumed at {FormatTime(resumeSec)}");
+            }
             ShowChrome();
         });
     }
@@ -336,32 +381,60 @@ public sealed partial class MainWindow : Window
 
         if (!appendOnly)
         {
+            SaveCurrentHistory(force: true);
             _playlist.Clear();
             _currentPlaylistIndex = -1;
         }
 
-        int startIdx = _playlist.Count;
-        foreach (var item in mediaList)
+        int playTargetIndex;
+        if (!appendOnly && mediaList.Count == 1 && File.Exists(mediaList[0]))
         {
-            var name = Uri.TryCreate(item, UriKind.Absolute, out var uri) && (uri.Scheme is "http" or "https")
-                ? item
-                : Path.GetFileName(item);
-
-            _playlist.Add(new PlaylistEntry
+            // Auto-populate sibling videos in natural order (EP2 before EP10)
+            var (siblings, selectedIdx) = FolderPlaylistScanner.ScanSiblingMedia(mediaList[0]);
+            foreach (var item in siblings)
             {
-                PathOrUrl = item,
-                DisplayName = string.IsNullOrWhiteSpace(name) ? item : name
-            });
+                _playlist.Add(new PlaylistEntry
+                {
+                    PathOrUrl = item,
+                    DisplayName = Path.GetFileName(item)
+                });
+            }
+            playTargetIndex = selectedIdx;
         }
+        else
+        {
+            playTargetIndex = _playlist.Count;
+            foreach (var item in mediaList)
+            {
+                var name = Uri.TryCreate(item, UriKind.Absolute, out var uri) && (uri.Scheme is "http" or "https")
+                    ? item
+                    : Path.GetFileName(item);
+
+                _playlist.Add(new PlaylistEntry
+                {
+                    PathOrUrl = item,
+                    DisplayName = string.IsNullOrWhiteSpace(name) ? item : name
+                });
+            }
+        }
+
+        UpdatePlaylistSummary();
 
         if (!appendOnly || !_engine.HasMedia)
         {
-            PlayPlaylistIndex(startIdx);
+            PlayPlaylistIndex(playTargetIndex);
         }
         else
         {
             ShowOsd("\uE90B", $"Added {mediaList.Count} item(s) to playlist");
         }
+    }
+
+    private void UpdatePlaylistSummary()
+    {
+        PlaylistSummaryText.Text = _playlist.Count > 1 && _currentPlaylistIndex >= 0
+            ? $"PLAYLIST · {_currentPlaylistIndex + 1} / {_playlist.Count}"
+            : $"PLAYLIST · {_playlist.Count} ITEM(S)";
     }
 
     private void PlayPlaylistIndex(int index)
@@ -371,11 +444,17 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        SaveCurrentHistory(force: true);
+
         _currentPlaylistIndex = index;
         PlaylistListView.SelectedIndex = index;
         var entry = _playlist[index];
+        _currentMediaPath = entry.PathOrUrl;
+        _pendingResumeSeconds = _history.GetResumePosition(entry.PathOrUrl);
+
         TitleText.Text = entry.DisplayName;
         WelcomeOverlay.Visibility = Visibility.Collapsed;
+        UpdatePlaylistSummary();
         _engine.LoadFile(entry.PathOrUrl);
         ShowChrome();
     }
@@ -813,21 +892,23 @@ public sealed partial class MainWindow : Window
     }
 
     // --- Side Drawer ---
-    private void TracksDrawerButton_Click(object sender, RoutedEventArgs e) => ToggleDrawer(showPlaylist: false);
-    private void PlaylistDrawerButton_Click(object sender, RoutedEventArgs e) => ToggleDrawer(showPlaylist: true);
-    private void TabTracksBtn_Click(object sender, RoutedEventArgs e) => SwitchDrawerTab(showPlaylist: false);
-    private void TabPlaylistBtn_Click(object sender, RoutedEventArgs e) => SwitchDrawerTab(showPlaylist: true);
+    private void TracksDrawerButton_Click(object sender, RoutedEventArgs e) => ToggleDrawer(0);
+    private void PlaylistDrawerButton_Click(object sender, RoutedEventArgs e) => ToggleDrawer(2);
+    private void TabTracksBtn_Click(object sender, RoutedEventArgs e) => SwitchDrawerTab(0);
+    private void TabVideoBtn_Click(object sender, RoutedEventArgs e) => SwitchDrawerTab(1);
+    private void TabPlaylistBtn_Click(object sender, RoutedEventArgs e) => SwitchDrawerTab(2);
     private void CloseDrawerButton_Click(object sender, RoutedEventArgs e)
     {
         SideDrawer.Visibility = Visibility.Collapsed;
         ResetAutoHideTimer();
     }
 
-    private void ToggleDrawer(bool showPlaylist)
+    private void ToggleDrawer(int tabIndex)
     {
         bool alreadyShowingTarget = SideDrawer.Visibility == Visibility.Visible &&
-                                    ((showPlaylist && PlaylistPanel.Visibility == Visibility.Visible) ||
-                                     (!showPlaylist && TracksPanel.Visibility == Visibility.Visible));
+                                    ((tabIndex == 0 && TracksPanel.Visibility == Visibility.Visible) ||
+                                     (tabIndex == 1 && VideoPanel.Visibility == Visibility.Visible) ||
+                                     (tabIndex == 2 && PlaylistPanel.Visibility == Visibility.Visible));
 
         if (alreadyShowingTarget)
         {
@@ -837,17 +918,89 @@ public sealed partial class MainWindow : Window
         }
 
         SideDrawer.Visibility = Visibility.Visible;
-        SwitchDrawerTab(showPlaylist);
+        SwitchDrawerTab(tabIndex);
         ShowChrome(keepVisible: true);
     }
 
-    private void SwitchDrawerTab(bool showPlaylist)
+    private void SwitchDrawerTab(int tabIndex)
     {
-        TracksPanel.Visibility = showPlaylist ? Visibility.Collapsed : Visibility.Visible;
-        PlaylistPanel.Visibility = showPlaylist ? Visibility.Visible : Visibility.Collapsed;
+        TracksPanel.Visibility = tabIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
+        VideoPanel.Visibility = tabIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
+        PlaylistPanel.Visibility = tabIndex == 2 ? Visibility.Visible : Visibility.Collapsed;
 
-        TabTracksBtn.Background = new SolidColorBrush(showPlaylist ? Colors.Transparent : Windows.UI.Color.FromArgb(40, 255, 255, 255));
-        TabPlaylistBtn.Background = new SolidColorBrush(showPlaylist ? Windows.UI.Color.FromArgb(40, 255, 255, 255) : Colors.Transparent);
+        var active = new SolidColorBrush(Windows.UI.Color.FromArgb(42, 255, 255, 255));
+        var idle = new SolidColorBrush(Colors.Transparent);
+        TabTracksBtn.Background = tabIndex == 0 ? active : idle;
+        TabVideoBtn.Background = tabIndex == 1 ? active : idle;
+        TabPlaylistBtn.Background = tabIndex == 2 ? active : idle;
+    }
+
+    private void RecentHistoryList_ItemClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is WatchHistoryEntry entry)
+        {
+            OpenPaths(new[] { entry.Path });
+        }
+    }
+
+    private void PresetCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isUpdatingVideoControls || !_engine.IsInitialized) return;
+        if (PresetCombo.SelectedItem is ComboBoxItem item && item.Tag is string tag)
+        {
+            _engine.ApplyVisualPreset(tag);
+            _isUpdatingVideoControls = true;
+            BrightnessSlider.Value = 0;
+            ContrastSlider.Value = tag == "vivid" ? 6 : 0;
+            SaturationSlider.Value = tag == "vivid" ? 14 : tag == "anime-crisp" ? 5 : 0;
+            GammaSlider.Value = tag == "vivid" ? 3 : 0;
+            _isUpdatingVideoControls = false;
+            ShowOsd("\uE790", $"Preset: {item.Content}");
+        }
+    }
+
+    private void AspectCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isUpdatingVideoControls || !_engine.IsInitialized) return;
+        if (AspectCombo.SelectedItem is ComboBoxItem item && item.Tag is string tag)
+        {
+            _engine.SetAspectRatio(tag);
+            ShowOsd("\uE799", $"Aspect: {item.Content}");
+        }
+    }
+
+    private void RotateButton_Click(object sender, RoutedEventArgs e)
+    {
+        _rotationDegrees = (_rotationDegrees + 90) % 360;
+        _engine.SetVideoRotate(_rotationDegrees);
+        RotateText.Text = $"{_rotationDegrees}°";
+        ShowOsd("\uE7AD", $"Rotate {_rotationDegrees}°");
+    }
+
+    private void EqSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
+    {
+        if (_isUpdatingVideoControls || !_engine.IsInitialized) return;
+        if (sender is Slider s && s.Tag is string prop)
+        {
+            _engine.SetVideoEq(prop, e.NewValue);
+        }
+    }
+
+    private void ResetVideoButton_Click(object sender, RoutedEventArgs e)
+    {
+        _isUpdatingVideoControls = true;
+        PresetCombo.SelectedIndex = 0;
+        AspectCombo.SelectedIndex = 0;
+        BrightnessSlider.Value = 0;
+        ContrastSlider.Value = 0;
+        SaturationSlider.Value = 0;
+        GammaSlider.Value = 0;
+        _rotationDegrees = 0;
+        RotateText.Text = "0°";
+        _isUpdatingVideoControls = false;
+
+        _engine.ResetVideoAdjustments();
+        ShowOsd("\uE777", "Video Adjustments Reset");
     }
 
     private void AudioTrackCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
