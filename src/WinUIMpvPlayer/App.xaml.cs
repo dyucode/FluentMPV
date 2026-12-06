@@ -36,6 +36,24 @@ public partial class App : Application
             .Where(a => !string.IsNullOrWhiteSpace(a))
             .ToArray();
 
+        string? stressTestDir = null;
+        for (int i = 0; i < rawArgs.Length; i++)
+        {
+            if (string.Equals(rawArgs[i], "--stress-test", StringComparison.OrdinalIgnoreCase) && i + 1 < rawArgs.Length)
+            {
+                stressTestDir = rawArgs[i + 1];
+                break;
+            }
+        }
+
+        if (stressTestDir != null)
+        {
+            AppLogger.Info($"Application launched in automated GUI stress-test mode (dir={stressTestDir}).");
+            _mainWindow = new MainWindow(Array.Empty<string>(), stressTestDir);
+            _mainWindow.Activate();
+            return;
+        }
+
         _singleInstance = new SingleInstanceManager();
         var isPrimary = _singleInstance.TryInitializeAsPrimary(rawArgs, remoteArgs =>
         {

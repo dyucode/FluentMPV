@@ -9,8 +9,8 @@ namespace WinUIMpvPlayer.Rendering;
 
 /// <summary>
 /// A native WinUI 3 control hosting hardware-accelerated libmpv video inside a SwapChainPanel.
-/// Uses an auto-sleeping VSync render loop: tear-free VSync pacing during playback and 0% idle CPU
-/// when paused or on the welcome screen.
+/// Uses an auto-sleeping VSync render loop and deferred coalesced SwapChain resizing so rapid
+/// Fullscreen / PiP / window resize transitions never race with D3D11 ResizeBuffers or WGL interop.
 /// </summary>
 public sealed class MpvVideoView : Grid, IDisposable
 {
@@ -29,8 +29,16 @@ public sealed class MpvVideoView : Grid, IDisposable
     private bool _loggedFirstFrame;
     private TimeSpan _lastRenderingTime = TimeSpan.FromSeconds(-1);
 
+    // Deferred resize state (coalesced & applied cleanly on the render tick, never mid-XAML-layout)
+    private bool _hasPendingResize;
+    private double _pendingLogicalWidth;
+    private double _pendingLogicalHeight;
+    private double _pendingScaleX = 1.0;
+    private double _pendingScaleY = 1.0;
+
     public bool IsRenderInitialized { get; private set; }
     public string? InitializationError { get; private set; }
+    public long TotalFramesRendered { get; private set; }
 
     public MpvVideoView()
     {
@@ -147,6 +155,22 @@ public sealed class MpvVideoView : Grid, IDisposable
         }
     }
 
+    private void QueueDeferredResize(double width, double height, double scaleX, double scaleY)
+    {
+        if (width < 4 || height < 4 || scaleX <= 0 || scaleY <= 0)
+        {
+            return;
+        }
+
+        _pendingLogicalWidth = width;
+        _pendingLogicalHeight = height;
+        _pendingScaleX = scaleX;
+        _pendingScaleY = scaleY;
+        _hasPendingResize = true;
+        _forceRedraw = true;
+        EnsureRenderLoopAttached();
+    }
+
     private void OnSizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (!IsRenderInitialized)
@@ -155,25 +179,21 @@ public sealed class MpvVideoView : Grid, IDisposable
             return;
         }
 
-        if (e.NewSize.Width > 0 && e.NewSize.Height > 0)
+        if (e.NewSize.Width >= 4 && e.NewSize.Height >= 4)
         {
-            _renderHost.Resize(
+            QueueDeferredResize(
                 e.NewSize.Width,
                 e.NewSize.Height,
                 _swapChainPanel.CompositionScaleX,
                 _swapChainPanel.CompositionScaleY);
-            _forceRedraw = true;
-            EnsureRenderLoopAttached();
         }
     }
 
     private void OnCompositionScaleChanged(SwapChainPanel sender, object args)
     {
-        if (IsRenderInitialized && ActualWidth > 0 && ActualHeight > 0)
+        if (IsRenderInitialized && ActualWidth >= 4 && ActualHeight >= 4)
         {
-            _renderHost.Resize(ActualWidth, ActualHeight, sender.CompositionScaleX, sender.CompositionScaleY);
-            _forceRedraw = true;
-            EnsureRenderLoopAttached();
+            QueueDeferredResize(ActualWidth, ActualHeight, sender.CompositionScaleX, sender.CompositionScaleY);
         }
     }
 
@@ -194,6 +214,26 @@ public sealed class MpvVideoView : Grid, IDisposable
             _lastRenderingTime = renderingArgs.RenderingTime;
         }
 
+        // Apply any coalesced SwapChain resize safely here (outside WinUI layout passes)
+        if (_hasPendingResize)
+        {
+            _hasPendingResize = false;
+            try
+            {
+                if (!_renderHost.Resize(_pendingLogicalWidth, _pendingLogicalHeight, _pendingScaleX, _pendingScaleY))
+                {
+                    // Retry on next frame if DWM presenter transition was still in flight
+                    _hasPendingResize = true;
+                    return;
+                }
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Error("Deferred SwapChain resize error", ex);
+                return;
+            }
+        }
+
         var mpvRequested = Interlocked.Exchange(ref _needsRender, 0) != 0;
         var shouldUpdate = mpvRequested && _engine.ShouldRenderFrame();
 
@@ -210,26 +250,30 @@ public sealed class MpvVideoView : Grid, IDisposable
         _idleTicks = 0;
         _forceRedraw = false;
 
-        if (_renderHost.BeginFrame())
+        try
         {
-            try
+            if (_renderHost.BeginFrame())
             {
-                _engine.RenderFrame(_renderHost.FboHandle, _renderHost.PixelWidth, _renderHost.PixelHeight);
-                if (!_loggedFirstFrame && _engine.HasMedia)
+                try
                 {
-                    _loggedFirstFrame = true;
-                    AppLogger.Info($"First video frame rendered ({_renderHost.PixelWidth}x{_renderHost.PixelHeight}).");
+                    _engine.RenderFrame(_renderHost.FboHandle, _renderHost.PixelWidth, _renderHost.PixelHeight);
+                    TotalFramesRendered++;
+                    if (!_loggedFirstFrame && _engine.HasMedia)
+                    {
+                        _loggedFirstFrame = true;
+                        AppLogger.Info($"First video frame rendered ({_renderHost.PixelWidth}x{_renderHost.PixelHeight}).");
+                    }
+                }
+                finally
+                {
+                    _renderHost.EndFrame();
+                    _engine.ReportSwap();
                 }
             }
-            catch (Exception ex)
-            {
-                AppLogger.Error("Transient render frame error", ex);
-            }
-            finally
-            {
-                _renderHost.EndFrame();
-                _engine.ReportSwap();
-            }
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error("Transient render frame error", ex);
         }
     }
 

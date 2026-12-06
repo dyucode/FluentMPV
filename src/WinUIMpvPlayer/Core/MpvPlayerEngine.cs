@@ -194,13 +194,16 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
 
     public bool ShouldRenderFrame()
     {
-        if (_renderContext == nint.Zero || _isDisposed)
+        lock (_renderLock)
         {
-            return false;
-        }
+            if (_renderContext == nint.Zero || _isDisposed)
+            {
+                return false;
+            }
 
-        var flags = MpvNative.mpv_render_context_update(_renderContext);
-        return (flags & (ulong)MpvNative.MpvRenderUpdateFlag.Frame) != 0;
+            var flags = MpvNative.mpv_render_context_update(_renderContext);
+            return (flags & (ulong)MpvNative.MpvRenderUpdateFlag.Frame) != 0;
+        }
     }
 
     /// <summary>
@@ -209,47 +212,53 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
     /// </summary>
     public void RenderFrame(int fboId, int width, int height)
     {
-        if (_renderContext == nint.Zero || _isDisposed || width <= 0 || height <= 0)
+        lock (_renderLock)
         {
-            return;
+            if (_renderContext == nint.Zero || _isDisposed || width <= 0 || height <= 0)
+            {
+                return;
+            }
+
+            var fbo = new MpvNative.MpvOpenGLFbo
+            {
+                Fbo = fboId,
+                W = width,
+                H = height,
+                InternalFormat = 0
+            };
+
+            // WGL_NV_DX_interop2 already maps GL framebuffer orientation to D3D11 SwapChain top-down
+            int flipY = 0;
+
+            var renderParams = stackalloc MpvNative.MpvRenderParam[3];
+            renderParams[0] = new MpvNative.MpvRenderParam
+            {
+                Type = MpvNative.MpvRenderParamType.OpenGLFbo,
+                Data = (nint)(&fbo)
+            };
+            renderParams[1] = new MpvNative.MpvRenderParam
+            {
+                Type = MpvNative.MpvRenderParamType.FlipY,
+                Data = (nint)(&flipY)
+            };
+            renderParams[2] = new MpvNative.MpvRenderParam
+            {
+                Type = MpvNative.MpvRenderParamType.Invalid,
+                Data = nint.Zero
+            };
+
+            MpvNative.mpv_render_context_render(_renderContext, renderParams);
         }
-
-        var fbo = new MpvNative.MpvOpenGLFbo
-        {
-            Fbo = fboId,
-            W = width,
-            H = height,
-            InternalFormat = 0
-        };
-
-        // WGL_NV_DX_interop2 already maps GL framebuffer orientation to D3D11 SwapChain top-down
-        int flipY = 0;
-
-        var renderParams = stackalloc MpvNative.MpvRenderParam[3];
-        renderParams[0] = new MpvNative.MpvRenderParam
-        {
-            Type = MpvNative.MpvRenderParamType.OpenGLFbo,
-            Data = (nint)(&fbo)
-        };
-        renderParams[1] = new MpvNative.MpvRenderParam
-        {
-            Type = MpvNative.MpvRenderParamType.FlipY,
-            Data = (nint)(&flipY)
-        };
-        renderParams[2] = new MpvNative.MpvRenderParam
-        {
-            Type = MpvNative.MpvRenderParamType.Invalid,
-            Data = nint.Zero
-        };
-
-        MpvNative.mpv_render_context_render(_renderContext, renderParams);
     }
 
     public void ReportSwap()
     {
-        if (_renderContext != nint.Zero && !_isDisposed)
+        lock (_renderLock)
         {
-            MpvNative.mpv_render_context_report_swap(_renderContext);
+            if (_renderContext != nint.Zero && !_isDisposed)
+            {
+                MpvNative.mpv_render_context_report_swap(_renderContext);
+            }
         }
     }
 
@@ -383,56 +392,68 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
         MpvNative.CommandAsync(_mpvHandle, 0, "add", "sub-delay", deltaSeconds.ToString("F3", CultureInfo.InvariantCulture));
     }
 
+    private void SetPropertyAsync(string name, string value)
+    {
+        if (!IsInitialized) return;
+        MpvNative.CommandAsync(_mpvHandle, 0, "set", name, value);
+    }
+
     public void ApplyVisualPreset(string preset)
     {
         if (!IsInitialized) return;
 
-        // Reset custom EQ / sharpen before applying preset
-        SetPropertyDouble("brightness", 0);
-        SetPropertyDouble("contrast", 0);
-        SetPropertyDouble("saturation", 0);
-        SetPropertyDouble("gamma", 0);
-        MpvNative.SetPropertyString(_mpvHandle, "sharpen", "0");
+        // Queue all shader/EQ mutations asynchronously via libmpv's command queue so they never
+        // deadlock or race with the active OpenGL render context on the UI thread.
+        // Avoid hdr-compute-peak=yes (compute shader SSBOs can crash OpenGL Compat + WGL interop drivers).
+        SetPropertyAsync("brightness", "0");
+        SetPropertyAsync("contrast", "0");
+        SetPropertyAsync("saturation", "0");
+        SetPropertyAsync("gamma", "0");
+        SetPropertyAsync("sharpen", "0");
+        SetPropertyAsync("hdr-compute-peak", "no");
 
         switch (preset)
         {
             case "cinema-hdr":
-                MpvNative.SetPropertyString(_mpvHandle, "scale", "spline36");
-                MpvNative.SetPropertyString(_mpvHandle, "cscale", "spline36");
-                MpvNative.SetPropertyString(_mpvHandle, "dscale", "mitchell");
-                MpvNative.SetPropertyString(_mpvHandle, "deband", "yes");
-                MpvNative.SetPropertyString(_mpvHandle, "tone-mapping", "bt.2390");
-                MpvNative.SetPropertyString(_mpvHandle, "hdr-compute-peak", "yes");
+                SetPropertyAsync("scale", "spline36");
+                SetPropertyAsync("cscale", "spline36");
+                SetPropertyAsync("dscale", "mitchell");
+                SetPropertyAsync("deband", "yes");
+                SetPropertyAsync("tone-mapping", "bt.2390");
                 break;
 
             case "anime-crisp":
-                MpvNative.SetPropertyString(_mpvHandle, "scale", "ewa_lanczossharp");
-                MpvNative.SetPropertyString(_mpvHandle, "cscale", "ewa_lanczossharp");
-                MpvNative.SetPropertyString(_mpvHandle, "deband", "yes");
-                MpvNative.SetPropertyString(_mpvHandle, "sharpen", "0.35");
-                SetPropertyDouble("saturation", 5);
+                SetPropertyAsync("scale", "lanczos");
+                SetPropertyAsync("cscale", "spline36");
+                SetPropertyAsync("dscale", "mitchell");
+                SetPropertyAsync("deband", "yes");
+                SetPropertyAsync("sharpen", "0.35");
+                SetPropertyAsync("saturation", "5");
                 break;
 
             case "vivid":
-                MpvNative.SetPropertyString(_mpvHandle, "scale", "spline36");
-                MpvNative.SetPropertyString(_mpvHandle, "deband", "yes");
-                SetPropertyDouble("contrast", 6);
-                SetPropertyDouble("saturation", 14);
-                SetPropertyDouble("gamma", 3);
+                SetPropertyAsync("scale", "spline36");
+                SetPropertyAsync("cscale", "bilinear");
+                SetPropertyAsync("deband", "yes");
+                SetPropertyAsync("contrast", "6");
+                SetPropertyAsync("saturation", "14");
+                SetPropertyAsync("gamma", "3");
                 break;
 
             case "low-power":
-                MpvNative.SetPropertyString(_mpvHandle, "scale", "bilinear");
-                MpvNative.SetPropertyString(_mpvHandle, "cscale", "bilinear");
-                MpvNative.SetPropertyString(_mpvHandle, "deband", "no");
-                MpvNative.SetPropertyString(_mpvHandle, "hdr-compute-peak", "no");
+                SetPropertyAsync("scale", "bilinear");
+                SetPropertyAsync("cscale", "bilinear");
+                SetPropertyAsync("dscale", "bilinear");
+                SetPropertyAsync("deband", "no");
+                SetPropertyAsync("tone-mapping", "auto");
                 break;
 
             default: // balanced
-                MpvNative.SetPropertyString(_mpvHandle, "scale", "bilinear");
-                MpvNative.SetPropertyString(_mpvHandle, "cscale", "bilinear");
-                MpvNative.SetPropertyString(_mpvHandle, "deband", "no");
-                MpvNative.SetPropertyString(_mpvHandle, "tone-mapping", "auto");
+                SetPropertyAsync("scale", "bilinear");
+                SetPropertyAsync("cscale", "bilinear");
+                SetPropertyAsync("dscale", "bilinear");
+                SetPropertyAsync("deband", "no");
+                SetPropertyAsync("tone-mapping", "auto");
                 break;
         }
     }
@@ -442,13 +463,13 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
         if (!IsInitialized) return;
         if (aspect == "stretch")
         {
-            MpvNative.SetPropertyString(_mpvHandle, "keepaspect", "no");
-            MpvNative.SetPropertyString(_mpvHandle, "video-aspect-override", "-1");
+            SetPropertyAsync("keepaspect", "no");
+            SetPropertyAsync("video-aspect-override", "-1");
         }
         else
         {
-            MpvNative.SetPropertyString(_mpvHandle, "keepaspect", "yes");
-            MpvNative.SetPropertyString(_mpvHandle, "video-aspect-override", aspect == "auto" ? "-1" : aspect);
+            SetPropertyAsync("keepaspect", "yes");
+            SetPropertyAsync("video-aspect-override", aspect == "auto" ? "-1" : aspect);
         }
     }
 
@@ -456,7 +477,7 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
     {
         if (!IsInitialized) return;
         var norm = ((degrees % 360) + 360) % 360;
-        MpvNative.SetPropertyString(_mpvHandle, "video-rotate", norm.ToString(CultureInfo.InvariantCulture));
+        SetPropertyAsync("video-rotate", norm.ToString(CultureInfo.InvariantCulture));
     }
 
     public void SetHardwareDecodeMode(HardwareDecodeMode mode)
@@ -464,8 +485,7 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
         DecodeMode = mode;
         if (!IsInitialized) return;
         var mpvOpt = PlaybackStatsSnapshot.MapDecodeModeToMpvOption(mode);
-        MpvNative.SetPropertyString(_mpvHandle, "hwdec", mpvOpt);
-        ActiveHwdec = MpvNative.GetPropertyString(_mpvHandle, "hwdec-current") ?? string.Empty;
+        SetPropertyAsync("hwdec", mpvOpt);
     }
 
     public PlaybackStatsSnapshot GetStatsSnapshot(double processCpuPercent, double processMemoryMB)
@@ -536,7 +556,8 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
     public void SetVideoEq(string prop, double value)
     {
         if (!IsInitialized) return;
-        SetPropertyDouble(prop, Math.Clamp(value, -50, 50));
+        var clamped = Math.Clamp(value, -50, 50);
+        SetPropertyAsync(prop, clamped.ToString("F1", CultureInfo.InvariantCulture));
     }
 
     public void ResetVideoAdjustments()

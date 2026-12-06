@@ -223,6 +223,44 @@ public sealed class MpvEngineStabilityTests
         Assert.Equal(HardwareDecodeMode.Auto, snap.ConfiguredDecodeMode);
         Assert.Contains("CPU 1.5%", snap.SystemPerfLine);
     }
+
+    [Fact]
+    public void VisualPresetsAspectAndRotateStress_DoesNotCrash()
+    {
+        var dllPath = Path.Combine(AppContext.BaseDirectory, "libmpv-2.dll");
+        if (!File.Exists(dllPath))
+        {
+            return;
+        }
+
+        using var engine = new MpvPlayerEngine();
+        engine.Initialize();
+        engine.LoadFile("av://lavfi:testsrc2=size=1280x720:rate=60:duration=15");
+        Thread.Sleep(200);
+
+        var presets = new[] { "balanced", "cinema-hdr", "anime-crisp", "vivid", "low-power" };
+        var aspects = new[] { "auto", "16:9", "4:3", "2.35:1", "stretch" };
+
+        for (int round = 0; round < 3; round++)
+        {
+            foreach (var preset in presets)
+            {
+                engine.ApplyVisualPreset(preset);
+                Thread.Sleep(25);
+            }
+            foreach (var aspect in aspects)
+            {
+                engine.SetAspectRatio(aspect);
+                Thread.Sleep(15);
+            }
+            engine.SetVideoRotate(round * 90);
+            engine.SetVideoEq("brightness", 10);
+            engine.SetVideoEq("contrast", -5);
+            engine.ResetVideoAdjustments();
+        }
+
+        Assert.True(engine.IsInitialized);
+    }
 }
 
 public sealed class StatsForNerdsAndDecodeModeTests

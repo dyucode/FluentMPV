@@ -64,12 +64,15 @@ public sealed partial class MainWindow : Window
     private bool _isFullscreen;
     private bool _isPipMode;
     private bool _isAlwaysOnTop;
+    private long _lastPresenterToggleTickMs;
     private double _subDelayTotal;
     private readonly string[] _initialFiles;
+    private readonly string? _stressTestDir;
 
-    public MainWindow(string[]? initialFiles = null)
+    public MainWindow(string[]? initialFiles = null, string? stressTestDir = null)
     {
         _initialFiles = initialFiles ?? Array.Empty<string>();
+        _stressTestDir = stressTestDir;
         InitializeComponent();
 
         ConfigureWindowChrome();
@@ -205,6 +208,11 @@ public sealed partial class MainWindow : Window
 
         _ = LoadBrandImageAsync();
         RootGrid.Focus(FocusState.Programmatic);
+
+        if (!string.IsNullOrWhiteSpace(_stressTestDir))
+        {
+            _ = RunAutomatedStressTestAsync(_stressTestDir);
+        }
     }
 
     private async Task LoadBrandImageAsync()
@@ -1113,38 +1121,56 @@ public sealed partial class MainWindow : Window
     private void TogglePipMode()
     {
         if (_appWindow == null) return;
+        long now = Environment.TickCount64;
+        if (now - _lastPresenterToggleTickMs < 160) return;
+        _lastPresenterToggleTickMs = now;
 
-        if (_isFullscreen)
+        try
         {
-            _isFullscreen = false;
-            FullscreenIcon.Glyph = "\uE740";
-        }
+            var currentlyPip = _appWindow.Presenter.Kind == AppWindowPresenterKind.CompactOverlay;
+            if (_isFullscreen || _appWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen)
+            {
+                _isFullscreen = false;
+                FullscreenIcon.Glyph = "\uE740";
+            }
 
-        _isPipMode = !_isPipMode;
-        if (_isPipMode)
-        {
-            _appWindow.SetPresenter(AppWindowPresenterKind.CompactOverlay);
-            _appWindow.Resize(new SizeInt32(520, 294));
-            PipIcon.Glyph = "\uE740";
-            ShowOsd("\uE8A7", "Picture-in-Picture On");
+            _isPipMode = !currentlyPip;
+            if (_isPipMode)
+            {
+                _appWindow.SetPresenter(AppWindowPresenterKind.CompactOverlay);
+                _appWindow.Resize(new SizeInt32(520, 294));
+                PipIcon.Glyph = "\uE740";
+                ShowOsd("\uE8A7", "Picture-in-Picture On");
+            }
+            else
+            {
+                _appWindow.SetPresenter(AppWindowPresenterKind.Default);
+                _appWindow.Resize(new SizeInt32(1440, 860));
+                PipIcon.Glyph = "\uE8A7";
+                ShowOsd("\uE8A7", "Picture-in-Picture Off");
+            }
         }
-        else
+        catch (Exception ex)
         {
-            _appWindow.SetPresenter(AppWindowPresenterKind.Default);
-            _appWindow.Resize(new SizeInt32(1440, 860));
-            PipIcon.Glyph = "\uE8A7";
-            ShowOsd("\uE8A7", "Picture-in-Picture Off");
+            AppLogger.Error("TogglePipMode failed", ex);
         }
     }
 
     private void PinButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_appWindow?.Presenter is OverlappedPresenter overlapped)
+        try
         {
-            _isAlwaysOnTop = !_isAlwaysOnTop;
-            overlapped.IsAlwaysOnTop = _isAlwaysOnTop;
-            PinIcon.Glyph = _isAlwaysOnTop ? "\uE840" : "\uE718";
-            ShowOsd("\uE718", _isAlwaysOnTop ? "Always on Top: On" : "Always on Top: Off");
+            if (_appWindow?.Presenter is OverlappedPresenter overlapped)
+            {
+                _isAlwaysOnTop = !_isAlwaysOnTop;
+                overlapped.IsAlwaysOnTop = _isAlwaysOnTop;
+                PinIcon.Glyph = _isAlwaysOnTop ? "\uE840" : "\uE718";
+                ShowOsd("\uE718", _isAlwaysOnTop ? "Always on Top: On" : "Always on Top: Off");
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error("PinButton_Click failed", ex);
         }
     }
 
@@ -1153,16 +1179,27 @@ public sealed partial class MainWindow : Window
     private void ToggleFullscreen()
     {
         if (_appWindow == null) return;
+        long now = Environment.TickCount64;
+        if (now - _lastPresenterToggleTickMs < 160) return;
+        _lastPresenterToggleTickMs = now;
 
-        if (_isPipMode)
+        try
         {
-            _isPipMode = false;
-            PipIcon.Glyph = "\uE8A7";
-        }
+            var currentlyFullscreen = _appWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen;
+            if (_isPipMode || _appWindow.Presenter.Kind == AppWindowPresenterKind.CompactOverlay)
+            {
+                _isPipMode = false;
+                PipIcon.Glyph = "\uE8A7";
+            }
 
-        _isFullscreen = !_isFullscreen;
-        _appWindow.SetPresenter(_isFullscreen ? AppWindowPresenterKind.FullScreen : AppWindowPresenterKind.Default);
-        FullscreenIcon.Glyph = _isFullscreen ? "\uE73F" : "\uE740";
+            _isFullscreen = !currentlyFullscreen;
+            _appWindow.SetPresenter(_isFullscreen ? AppWindowPresenterKind.FullScreen : AppWindowPresenterKind.Default);
+            FullscreenIcon.Glyph = _isFullscreen ? "\uE73F" : "\uE740";
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error("ToggleFullscreen failed", ex);
+        }
     }
 
     // --- Context Menu ---
@@ -1243,17 +1280,17 @@ public sealed partial class MainWindow : Window
 
     private void CtxPreset_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is MenuFlyoutItem mi && int.TryParse(mi.Tag?.ToString(), out int idx) && idx >= 0 && idx < PresetCombo.Items.Count)
+        if (sender is MenuFlyoutItem mi && int.TryParse(mi.Tag?.ToString(), out int idx))
         {
-            PresetCombo.SelectedIndex = idx;
+            ApplyVisualPresetByIndex(idx);
         }
     }
 
     private void CtxAspect_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is MenuFlyoutItem mi && int.TryParse(mi.Tag?.ToString(), out int idx) && idx >= 0 && idx < AspectCombo.Items.Count)
+        if (sender is MenuFlyoutItem mi && int.TryParse(mi.Tag?.ToString(), out int idx))
         {
-            AspectCombo.SelectedIndex = idx;
+            ApplyAspectByIndex(idx);
         }
     }
 
@@ -1433,26 +1470,74 @@ public sealed partial class MainWindow : Window
     private void PresetCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_isUpdatingVideoControls || !_engine.IsInitialized) return;
-        if (PresetCombo.SelectedItem is ComboBoxItem item && item.Tag is string tag)
+        ApplyVisualPresetByIndex(PresetCombo.SelectedIndex);
+    }
+
+    private void ApplyVisualPresetByIndex(int idx)
+    {
+        if (!_engine.IsInitialized || idx < 0 || idx >= PresetCombo.Items.Count) return;
+        if (PresetCombo.Items[idx] is not ComboBoxItem item || item.Tag is not string tag) return;
+
+        try
         {
             _engine.ApplyVisualPreset(tag);
+
             _isUpdatingVideoControls = true;
-            BrightnessSlider.Value = 0;
-            ContrastSlider.Value = tag == "vivid" ? 6 : 0;
-            SaturationSlider.Value = tag == "vivid" ? 14 : tag == "anime-crisp" ? 5 : 0;
-            GammaSlider.Value = tag == "vivid" ? 3 : 0;
-            _isUpdatingVideoControls = false;
+            try
+            {
+                if (PresetCombo.SelectedIndex != idx)
+                {
+                    PresetCombo.SelectedIndex = idx;
+                }
+                BrightnessSlider.Value = 0;
+                ContrastSlider.Value = tag == "vivid" ? 6 : 0;
+                SaturationSlider.Value = tag == "vivid" ? 14 : tag == "anime-crisp" ? 5 : 0;
+                GammaSlider.Value = tag == "vivid" ? 3 : 0;
+            }
+            finally
+            {
+                _isUpdatingVideoControls = false;
+            }
+
             ShowOsd("\uE790", $"Preset: {item.Content}");
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error($"ApplyVisualPresetByIndex({idx}) failed", ex);
         }
     }
 
     private void AspectCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_isUpdatingVideoControls || !_engine.IsInitialized) return;
-        if (AspectCombo.SelectedItem is ComboBoxItem item && item.Tag is string tag)
+        ApplyAspectByIndex(AspectCombo.SelectedIndex);
+    }
+
+    private void ApplyAspectByIndex(int idx)
+    {
+        if (!_engine.IsInitialized || idx < 0 || idx >= AspectCombo.Items.Count) return;
+        if (AspectCombo.Items[idx] is not ComboBoxItem item || item.Tag is not string tag) return;
+
+        try
         {
             _engine.SetAspectRatio(tag);
+            _isUpdatingVideoControls = true;
+            try
+            {
+                if (AspectCombo.SelectedIndex != idx)
+                {
+                    AspectCombo.SelectedIndex = idx;
+                }
+            }
+            finally
+            {
+                _isUpdatingVideoControls = false;
+            }
             ShowOsd("\uE799", $"Aspect: {item.Content}");
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error($"ApplyAspectByIndex({idx}) failed", ex);
         }
     }
 
@@ -1586,6 +1671,153 @@ public sealed partial class MainWindow : Window
     {
         _playlist.Clear();
         _currentPlaylistIndex = -1;
+        UpdatePlaylistSummary();
+    }
+
+    /// <summary>
+    /// Built-in end-to-end GUI + GPU + libmpv stress harness triggered via `--stress-test <folder>`.
+    /// Exercises real fullscreen toggles, all 5 visual presets, multi-codec video switches,
+    /// GPU/CPU decoder switches, rapid seeks, PiP, Stats for Nerds, and side drawer tabs.
+    /// </summary>
+    private async Task RunAutomatedStressTestAsync(string mediaDir)
+    {
+        var reportPath = Path.Combine(Path.GetTempPath(), "fluentmpv-stress-report.txt");
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        int initialErrors = AppLogger.ErrorCount;
+        double startRamMB = System.Diagnostics.Process.GetCurrentProcess().WorkingSet64 / (1024.0 * 1024.0);
+        int fullscreenToggles = 0;
+        int presetSwitches = 0;
+        int decodeSwitches = 0;
+        int seekOps = 0;
+        int videoSwitches = 0;
+
+        try
+        {
+            var clips = Directory.Exists(mediaDir)
+                ? Directory.EnumerateFiles(mediaDir)
+                    .Where(f => MediaExtensions.Contains(Path.GetExtension(f)))
+                    .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
+                    .ToList()
+                : new List<string>();
+
+            if (clips.Count == 0)
+            {
+                clips.Add("av://lavfi:testsrc2=size=1920x1080:rate=60:duration=20");
+            }
+
+            await Task.Delay(500);
+            ToggleStatsForNerds(forceVisible: true);
+
+            // Multi-codec playback + 20 fullscreen toggles + 20 visual preset switches + 12 decode switches + 24 seeks
+            for (int c = 0; c < clips.Count; c++)
+            {
+                OpenPaths(new[] { clips[c] });
+                videoSwitches++;
+                await Task.Delay(750);
+
+                // 5 rapid Fullscreen <-> Windowed toggles per clip (20+ total across 4 clips)
+                for (int f = 0; f < 5; f++)
+                {
+                    ToggleFullscreen();
+                    fullscreenToggles++;
+                    await Task.Delay(220);
+                }
+                if (_isFullscreen)
+                {
+                    ToggleFullscreen();
+                    fullscreenToggles++;
+                    await Task.Delay(220);
+                }
+
+                // Switch across all 5 Visual Presets live on this clip
+                for (int p = 0; p < 5; p++)
+                {
+                    ApplyVisualPresetByIndex(p);
+                    presetSwitches++;
+                    await Task.Delay(140);
+                }
+                ApplyVisualPresetByIndex(0);
+
+                // Switch Aspect ratios & Rotation
+                ApplyAspectByIndex((c % 4) + 1);
+                RotateButton_Click(this, new RoutedEventArgs());
+                await Task.Delay(120);
+                ResetVideoButton_Click(this, new RoutedEventArgs());
+
+                // Live GPU <-> CPU Decoder toggle
+                ApplyDecodeMode(HardwareDecodeMode.ForceSoftware);
+                decodeSwitches++;
+                await Task.Delay(260);
+                ApplyDecodeMode(HardwareDecodeMode.ForceHardware);
+                decodeSwitches++;
+                await Task.Delay(260);
+                ApplyDecodeMode(HardwareDecodeMode.Auto);
+                decodeSwitches++;
+                await Task.Delay(180);
+
+                // Rapid forward/backward seeks
+                for (int s = 0; s < 6; s++)
+                {
+                    PerformRelativeSeek(s % 2 == 0 ? 2.5 : -1.5);
+                    seekOps++;
+                    await Task.Delay(90);
+                }
+            }
+
+            // Exercise PiP + Side Drawer + Pause/Resume + OSC Hide/Show
+            TogglePipMode();
+            await Task.Delay(300);
+            TogglePipMode();
+            await Task.Delay(300);
+
+            ToggleDrawer(0);
+            await Task.Delay(120);
+            SwitchDrawerTab(1);
+            await Task.Delay(120);
+            SwitchDrawerTab(2);
+            await Task.Delay(120);
+            CloseDrawerButton_Click(this, new RoutedEventArgs());
+
+            _engine.TogglePause();
+            await Task.Delay(200);
+            _engine.TogglePause();
+            await Task.Delay(300);
+            ToggleStatsForNerds(forceVisible: false);
+
+            sw.Stop();
+            double endRamMB = System.Diagnostics.Process.GetCurrentProcess().WorkingSet64 / (1024.0 * 1024.0);
+            int newErrors = AppLogger.ErrorCount - initialErrors;
+            long frames = VideoView.TotalFramesRendered;
+            bool passed = newErrors == 0 && frames >= 20 && string.IsNullOrEmpty(VideoView.InitializationError);
+
+            var summary = string.Join(Environment.NewLine, new[]
+            {
+                $"STATUS={(passed ? "PASS" : "FAIL")}",
+                $"ElapsedSec={sw.Elapsed.TotalSeconds:F2}",
+                $"VideoSwitches={videoSwitches}",
+                $"FullscreenToggles={fullscreenToggles}",
+                $"VisualPresetSwitches={presetSwitches}",
+                $"DecodeModeSwitches={decodeSwitches}",
+                $"SeekOperations={seekOps}",
+                $"TotalFramesRendered={frames}",
+                $"StartRamMB={startRamMB:F1}",
+                $"EndRamMB={endRamMB:F1}",
+                $"ErrorCount={newErrors}",
+                $"InitError={VideoView.InitializationError ?? "None"}",
+                $"RecentErrors={string.Join(" | ", AppLogger.RecentErrors)}"
+            });
+            File.WriteAllText(reportPath, summary);
+            AppLogger.Info($"Automated stress test finished: {(passed ? "PASS" : "FAIL")} (frames={frames}, errors={newErrors}, elapsed={sw.Elapsed.TotalSeconds:F1}s)");
+
+            Close();
+            Environment.Exit(passed ? 0 : 1);
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error("Automated stress test threw fatal exception", ex);
+            File.WriteAllText(reportPath, $"STATUS=FAIL\nFATAL={ex}");
+            Environment.Exit(2);
+        }
     }
 
     private static string FormatTime(double seconds)

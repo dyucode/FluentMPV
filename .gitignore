@@ -30,3 +30,5 @@ native/**/*.lib
 native/**/*.pdb
 native/**/*.7z
 native/**/*.zip
+
+tests/media/

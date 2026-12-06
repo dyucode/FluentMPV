@@ -10,6 +10,7 @@ using OpenTK.Windowing.GraphicsLibraryFramework;
 using Silk.NET.Core.Native;
 using Silk.NET.Direct3D11;
 using Silk.NET.DXGI;
+using WinUIMpvPlayer.Core;
 
 namespace WinUIMpvPlayer.Rendering;
 
@@ -46,6 +47,7 @@ public sealed unsafe class MpvGlRenderHost : IDisposable
     private readonly nint[] _interopLockArray = new nint[1];
     private bool _isLocked;
     private bool _isDisposed;
+    private bool _loggedPresentFailure;
 
     public int PixelWidth { get; private set; }
     public int PixelHeight { get; private set; }
@@ -168,37 +170,50 @@ public sealed unsafe class MpvGlRenderHost : IDisposable
         return (nint)_swapChain;
     }
 
-    public void Resize(double logicalWidth, double logicalHeight, double scaleX, double scaleY)
+    /// <summary>
+    /// Resizes the swapchain and persistent GPU targets. Returns false if the resize could not be fully applied
+    /// (caller should retry on a later frame). Never leaves the renderer without valid targets if avoidable.
+    /// </summary>
+    public bool Resize(double logicalWidth, double logicalHeight, double scaleX, double scaleY)
     {
         if (_swapChain == null || _isDisposed)
         {
-            return;
+            return false;
         }
 
-        var newW = Math.Max(1, (int)Math.Round(logicalWidth * scaleX));
-        var newH = Math.Max(1, (int)Math.Round(logicalHeight * scaleY));
+        var newW = Math.Clamp((int)Math.Round(logicalWidth * scaleX), 1, 16384);
+        var newH = Math.Clamp((int)Math.Round(logicalHeight * scaleY), 1, 16384);
 
-        if (newW == PixelWidth && newH == PixelHeight)
+        if (newW == PixelWidth && newH == PixelHeight && IsReady)
         {
             ApplyScaleMatrix(scaleX, scaleY);
-            return;
+            return true;
         }
-
-        PixelWidth = newW;
-        PixelHeight = newH;
 
         _glContext?.MakeCurrent();
         ReleasePersistentTargets();
 
-        var hr = _swapChain->ResizeBuffers(2, (uint)PixelWidth, (uint)PixelHeight, Format.FormatUnknown, 0);
+        var hr = _swapChain->ResizeBuffers(2, (uint)newW, (uint)newH, Format.FormatUnknown, 0);
         if (hr < 0)
         {
-            Debug.WriteLine($"SwapChain ResizeBuffers failed: 0x{hr:X8}");
-            return;
+            AppLogger.Error($"SwapChain ResizeBuffers({newW}x{newH}) failed: 0x{hr:X8}");
+            // Restore render targets at the previous (still valid) swapchain size so playback keeps rendering
+            try
+            {
+                RecreatePersistentTargets();
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Error("Failed to restore render targets after ResizeBuffers failure", ex);
+            }
+            return false;
         }
 
+        PixelWidth = newW;
+        PixelHeight = newH;
         RecreatePersistentTargets();
         ApplyScaleMatrix(scaleX, scaleY);
+        return true;
     }
 
     private void RecreatePersistentTargets()
@@ -376,7 +391,13 @@ public sealed unsafe class MpvGlRenderHost : IDisposable
         {
             _d3dContext->CopyResource((ID3D11Resource*)backBuffer, (ID3D11Resource*)_sharedTexture);
             backBuffer->Release();
-            _swapChain->Present(0, 0);
+            var presentHr = _swapChain->Present(0, 0);
+            if (presentHr < 0 && !_loggedPresentFailure)
+            {
+                _loggedPresentFailure = true;
+                var removedReason = _d3dDevice->GetDeviceRemovedReason();
+                AppLogger.Error($"SwapChain Present failed: 0x{presentHr:X8} (DeviceRemovedReason=0x{removedReason:X8})");
+            }
         }
     }
 
