@@ -47,6 +47,7 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
     public event Action<string>? TitleChanged;
     public event Action<int, int>? VideoSizeChanged;
     public event Action<IReadOnlyList<TrackItem>, IReadOnlyList<TrackItem>>? TracksChanged;
+    public event Action<IReadOnlyList<ChapterItem>>? ChaptersChanged;
     public event Action<bool>? BufferingChanged;
     public event Action? FileLoaded;
     public event Action<bool>? MediaEnded; // bool = natural EOF
@@ -121,6 +122,7 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
         MpvNative.ObserveProperty(_mpvHandle, 10, "video-params/h", MpvNative.MpvFormat.Int64);
         MpvNative.ObserveProperty(_mpvHandle, 11, "track-list/count", MpvNative.MpvFormat.Int64);
         MpvNative.ObserveProperty(_mpvHandle, 12, "eof-reached", MpvNative.MpvFormat.Flag);
+        MpvNative.ObserveProperty(_mpvHandle, 13, "chapter-list/count", MpvNative.MpvFormat.Int64);
 
         _eventThread = new Thread(EventLoop)
         {
@@ -532,11 +534,30 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
         switch (preset)
         {
             case "cinema-hdr":
+            case "original":
                 SetPropertyAsync("scale", "spline36");
                 SetPropertyAsync("cscale", "spline36");
                 SetPropertyAsync("dscale", "mitchell");
                 SetPropertyAsync("deband", "yes");
                 SetPropertyAsync("tone-mapping", "bt.2390");
+                break;
+
+            case "cinema":
+                // Warm film look (§4.6.2 胶片暖调)
+                SetPropertyAsync("scale", "spline36");
+                SetPropertyAsync("deband", "yes");
+                SetPropertyAsync("tone-mapping", "bt.2390");
+                SetPropertyAsync("contrast", "5");
+                SetPropertyAsync("saturation", "8");
+                SetPropertyAsync("gamma", "4");
+                break;
+
+            case "noir":
+                // Classic Monochrome Noir (§4.6.2 黑白 Noir)
+                SetPropertyAsync("scale", "spline36");
+                SetPropertyAsync("saturation", "-100");
+                SetPropertyAsync("contrast", "14");
+                SetPropertyAsync("brightness", "-2");
                 break;
 
             case "anime-crisp":
@@ -595,6 +616,61 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
         if (!IsInitialized) return;
         var norm = ((degrees % 360) + 360) % 360;
         SetPropertyAsync("video-rotate", norm.ToString(CultureInfo.InvariantCulture));
+    }
+
+    public void SetSubtitleMarginY(int marginY)
+    {
+        if (!IsInitialized) return;
+        SetPropertyAsync("sub-margin-y", Math.Clamp(marginY, 8, 220).ToString(CultureInfo.InvariantCulture));
+    }
+
+    public void SetSubtitlePillBackdrop(bool pillBackdrop)
+    {
+        if (!IsInitialized) return;
+        if (pillBackdrop)
+        {
+            SetPropertyAsync("sub-back-color", "#960A0C12");
+            SetPropertyAsync("sub-border-size", "0");
+            SetPropertyAsync("sub-shadow-offset", "0");
+        }
+        else
+        {
+            SetPropertyAsync("sub-back-color", "#00000000");
+            SetPropertyAsync("sub-border-size", "2.4");
+            SetPropertyAsync("sub-shadow-offset", "1.4");
+        }
+    }
+
+    public string QueryDynamicSpecBadge()
+    {
+        if (!IsInitialized || !HasMedia) return string.Empty;
+        var gamma = MpvNative.GetPropertyString(_mpvHandle, "video-params/gamma");
+        var primaries = MpvNative.GetPropertyString(_mpvHandle, "video-params/primaries");
+        var audioCodec = MpvNative.GetPropertyString(_mpvHandle, "audio-codec-name");
+        int ch = (int)GetPropertyInt64("audio-params/channel-count");
+        return LumenMediaSpecs.FormatStreamSpecBadge(VideoWidth, VideoHeight, gamma, primaries, audioCodec, ch);
+    }
+
+    public void RefreshChapters()
+    {
+        if (!IsInitialized) return;
+        int count = (int)GetPropertyInt64("chapter-list/count");
+        if (count <= 0)
+        {
+            ChaptersChanged?.Invoke(Array.Empty<ChapterItem>());
+            return;
+        }
+
+        var list = new List<ChapterItem>(Math.Min(count, 120));
+        for (int i = 0; i < Math.Min(count, 120); i++)
+        {
+            var title = MpvNative.GetPropertyString(_mpvHandle, $"chapter-list/{i}/title");
+            if (string.IsNullOrWhiteSpace(title)) title = $"Ch.{i + 1}";
+            double time = GetPropertyDouble($"chapter-list/{i}/time");
+            if (double.IsNaN(time) || time < 0) time = 0;
+            list.Add(new ChapterItem(i, title, time));
+        }
+        ChaptersChanged?.Invoke(list);
     }
 
     public void SetHardwareDecodeMode(HardwareDecodeMode mode)
@@ -834,6 +910,7 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
                         _eofSignaledForCurrentFile = false;
                         HasMedia = true;
                         RefreshTracks();
+                        RefreshChapters();
                         FileLoaded?.Invoke();
                         break;
 
@@ -943,6 +1020,10 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
 
             case "track-list/count":
                 RefreshTracks();
+                break;
+
+            case "chapter-list/count":
+                RefreshChapters();
                 break;
 
             case "eof-reached" when prop.Format == MpvNative.MpvFormat.Flag:

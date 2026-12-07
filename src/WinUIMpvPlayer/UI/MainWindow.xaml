@@ -8,17 +8,21 @@
 
     <Grid
         x:Name="RootGrid"
-        Background="#09090C"
+        Background="#050609"
         AllowDrop="True"
         DragOver="RootGrid_DragOver"
+        DragLeave="RootGrid_DragLeave"
         Drop="RootGrid_Drop"
+        SizeChanged="RootGrid_SizeChanged"
         PointerMoved="RootGrid_PointerMoved"
         PointerExited="RootGrid_PointerExited"
         PointerWheelChanged="RootGrid_PointerWheelChanged"
         PreviewKeyDown="RootGrid_KeyDown"
         IsTabStop="True">
 
-        <!-- Layer 1: Zero-copy hardware-accelerated libmpv video surface -->
+        <!-- =================================================================== -->
+        <!-- L2 & L5: SwapChainPanel Video Surface (libmpv Zero-Copy D3D11)      -->
+        <!-- =================================================================== -->
         <rendering:MpvVideoView
             x:Name="VideoView"
             HorizontalAlignment="Stretch"
@@ -27,101 +31,167 @@
             Tapped="VideoSurface_Tapped">
             <rendering:MpvVideoView.ContextFlyout>
                 <MenuFlyout x:Name="VideoContextMenu" Opening="VideoContextMenu_Opening" Closed="VideoContextMenu_Closed">
-                    <MenuFlyoutItem x:Name="CtxPlayPauseItem" Text="Play / Pause" Click="PlayPauseButton_Click">
+                    <MenuFlyoutItem x:Name="CtxPlayPauseItem" Text="播放 / 暂停 (Space)" Click="PlayPauseButton_Click">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE768;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
                     <MenuFlyoutSeparator />
-                    <MenuFlyoutItem Text="Open Video... (Ctrl+O)" Click="OpenFileButton_Click">
+                    <MenuFlyoutItem Text="打开本地视频... (Ctrl+O)" Click="OpenFileButton_Click">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8E5;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
-                    <MenuFlyoutItem Text="Open Stream URL... (Ctrl+U)" Click="OpenUrlButton_Click">
+                    <MenuFlyoutItem Text="打开网络流 URL... (Ctrl+U)" Click="OpenUrlButton_Click">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE774;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
-                    <MenuFlyoutItem Text="Open NAS / Emby / WebDAV... (Ctrl+L)" Click="OpenNetworkLibraryButton_Click">
+                    <MenuFlyoutItem Text="NAS / Emby / WebDAV 媒体库... (Ctrl+L)" Click="OpenNetworkLibraryButton_Click">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8CE;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
-                    <MenuFlyoutItem Text="Load External Subtitle..." Click="LoadSubtitleButton_Click">
+                    <MenuFlyoutItem Text="加载外挂字幕..." Click="LoadSubtitleButton_Click">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xED1E;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
                     <MenuFlyoutSeparator />
-                    <MenuFlyoutSubItem x:Name="CtxAudioSubMenu" Text="Audio Track">
+                    <MenuFlyoutSubItem x:Name="CtxAudioSubMenu" Text="音轨切换">
                         <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE767;" /></MenuFlyoutSubItem.Icon>
                     </MenuFlyoutSubItem>
-                    <MenuFlyoutSubItem x:Name="CtxSubtitlesSubMenu" Text="Subtitles">
+                    <MenuFlyoutSubItem x:Name="CtxSubtitlesSubMenu" Text="字幕轨道">
                         <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xED1E;" /></MenuFlyoutSubItem.Icon>
                     </MenuFlyoutSubItem>
-                    <MenuFlyoutSubItem Text="Visual Preset">
+                    <MenuFlyoutSubItem Text="色彩预设 (HDR Tone-Mapping)">
                         <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE790;" /></MenuFlyoutSubItem.Icon>
-                        <MenuFlyoutItem Text="Balanced (Default)" Click="CtxPreset_Click" Tag="0" />
-                        <MenuFlyoutItem Text="Cinema HDR (BT.2390 + Deband)" Click="CtxPreset_Click" Tag="1" />
-                        <MenuFlyoutItem Text="Anime Crisp (Lanczos + Sharpen)" Click="CtxPreset_Click" Tag="2" />
-                        <MenuFlyoutItem Text="Vivid Color" Click="CtxPreset_Click" Tag="3" />
-                        <MenuFlyoutItem Text="Low Power" Click="CtxPreset_Click" Tag="4" />
+                        <MenuFlyoutItem Text="原色 HDR (BT.2390)" Click="CtxLumenFilter_Click" Tag="original" />
+                        <MenuFlyoutItem Text="胶片暖调" Click="CtxLumenFilter_Click" Tag="cinema" />
+                        <MenuFlyoutItem Text="鲜明增强" Click="CtxLumenFilter_Click" Tag="vivid" />
+                        <MenuFlyoutItem Text="黑白 Noir" Click="CtxLumenFilter_Click" Tag="noir" />
                     </MenuFlyoutSubItem>
-                    <MenuFlyoutSubItem Text="Aspect Ratio">
+                    <MenuFlyoutSubItem Text="画面比例 (C)">
                         <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE799;" /></MenuFlyoutSubItem.Icon>
-                        <MenuFlyoutItem Text="Auto" Click="CtxAspect_Click" Tag="0" />
-                        <MenuFlyoutItem Text="16:9" Click="CtxAspect_Click" Tag="1" />
-                        <MenuFlyoutItem Text="4:3" Click="CtxAspect_Click" Tag="2" />
-                        <MenuFlyoutItem Text="2.35:1 Cinema" Click="CtxAspect_Click" Tag="3" />
-                        <MenuFlyoutItem Text="Fill (Stretch)" Click="CtxAspect_Click" Tag="4" />
+                        <MenuFlyoutItem Text="16:9 原比例" Click="CtxLumenAspect_Click" Tag="16:9" />
+                        <MenuFlyoutItem Text="2.39:1 宽银幕" Click="CtxLumenAspect_Click" Tag="2.39:1" />
                     </MenuFlyoutSubItem>
-                    <MenuFlyoutSubItem Text="Playback Speed">
+                    <MenuFlyoutSubItem Text="播放速度 ([ / ])">
                         <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xEC4A;" /></MenuFlyoutSubItem.Icon>
-                        <MenuFlyoutItem Text="0.5x" Click="SpeedMenu_Click" Tag="0.5" />
-                        <MenuFlyoutItem Text="0.75x" Click="SpeedMenu_Click" Tag="0.75" />
-                        <MenuFlyoutItem Text="1.0x (Normal)" Click="SpeedMenu_Click" Tag="1.0" />
-                        <MenuFlyoutItem Text="1.25x" Click="SpeedMenu_Click" Tag="1.25" />
-                        <MenuFlyoutItem Text="1.5x" Click="SpeedMenu_Click" Tag="1.5" />
-                        <MenuFlyoutItem Text="2.0x" Click="SpeedMenu_Click" Tag="2.0" />
-                        <MenuFlyoutItem Text="3.0x" Click="SpeedMenu_Click" Tag="3.0" />
+                        <MenuFlyoutItem Text="0.5×" Click="SpeedMenu_Click" Tag="0.5" />
+                        <MenuFlyoutItem Text="0.75×" Click="SpeedMenu_Click" Tag="0.75" />
+                        <MenuFlyoutItem Text="1.0× (原速)" Click="SpeedMenu_Click" Tag="1.0" />
+                        <MenuFlyoutItem Text="1.25×" Click="SpeedMenu_Click" Tag="1.25" />
+                        <MenuFlyoutItem Text="1.5×" Click="SpeedMenu_Click" Tag="1.5" />
+                        <MenuFlyoutItem Text="2.0×" Click="SpeedMenu_Click" Tag="2.0" />
                     </MenuFlyoutSubItem>
-                    <MenuFlyoutSubItem Text="GLSL Shader">
+                    <MenuFlyoutSubItem Text="GLSL 着色器">
                         <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE945;" /></MenuFlyoutSubItem.Icon>
-                        <ToggleMenuFlyoutItem x:Name="CtxShaderNoneItem" Text="Off (Native)" IsChecked="True" Click="CtxShader_Click" Tag="none" />
-                        <ToggleMenuFlyoutItem x:Name="CtxShaderAnimeItem" Text="Anime Crisp LineArt (GLSL)" Click="CtxShader_Click" Tag="anime-lineart" />
-                        <ToggleMenuFlyoutItem x:Name="CtxShaderCasItem" Text="Cinema Adaptive Sharpen · CAS" Click="CtxShader_Click" Tag="cinema-cas" />
+                        <ToggleMenuFlyoutItem x:Name="CtxShaderNoneItem" Text="关闭 (原画)" IsChecked="True" Click="CtxShader_Click" Tag="none" />
+                        <ToggleMenuFlyoutItem x:Name="CtxShaderAnimeItem" Text="Anime Crisp LineArt" Click="CtxShader_Click" Tag="anime-lineart" />
+                        <ToggleMenuFlyoutItem x:Name="CtxShaderCasItem" Text="Cinema Adaptive Sharpen (CAS)" Click="CtxShader_Click" Tag="cinema-cas" />
                         <ToggleMenuFlyoutItem x:Name="CtxShaderClarityItem" Text="HDR Micro-Contrast Clarity" Click="CtxShader_Click" Tag="clarity-boost" />
                     </MenuFlyoutSubItem>
-                    <MenuFlyoutSubItem Text="Hardware Decoding">
+                    <MenuFlyoutSubItem Text="解码器模式">
                         <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE950;" /></MenuFlyoutSubItem.Icon>
-                        <ToggleMenuFlyoutItem x:Name="CtxDecodeAutoItem" Text="Auto (GPU + Fallback)" IsChecked="True" Click="CtxDecodeMode_Click" Tag="auto" />
-                        <ToggleMenuFlyoutItem x:Name="CtxDecodeHwItem" Text="Force GPU Hardware" Click="CtxDecodeMode_Click" Tag="hw" />
-                        <ToggleMenuFlyoutItem x:Name="CtxDecodeSwItem" Text="Force CPU Software" Click="CtxDecodeMode_Click" Tag="sw" />
+                        <ToggleMenuFlyoutItem x:Name="CtxDecodeAutoItem" Text="自动 (GPU 优先)" IsChecked="True" Click="CtxDecodeMode_Click" Tag="auto" />
+                        <ToggleMenuFlyoutItem x:Name="CtxDecodeHwItem" Text="强制 GPU 硬解" Click="CtxDecodeMode_Click" Tag="hw" />
+                        <ToggleMenuFlyoutItem x:Name="CtxDecodeSwItem" Text="强制 CPU 软解" Click="CtxDecodeMode_Click" Tag="sw" />
                     </MenuFlyoutSubItem>
                     <MenuFlyoutSeparator />
-                    <MenuFlyoutItem Text="Picture-in-Picture Mini Mode (P)" Click="PipButton_Click">
+                    <MenuFlyoutItem Text="画中画模式 (CompactOverlay)" Click="PipButton_Click">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A7;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
-                    <MenuFlyoutItem Text="Always on Top" Click="PinButton_Click">
+                    <MenuFlyoutItem Text="窗口置顶" Click="PinButton_Click">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE718;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
-                    <MenuFlyoutItem Text="Fullscreen (F)" Click="FullscreenButton_Click">
+                    <MenuFlyoutItem Text="全屏切换 (F)" Click="FullscreenButton_Click">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE740;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
-                    <MenuFlyoutItem Text="Save Screenshot (S)" Click="ScreenshotButton_Click">
+                    <MenuFlyoutItem Text="视频截图" Click="ScreenshotButton_Click">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE722;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
                     <MenuFlyoutSeparator />
-                    <MenuFlyoutItem Text="Settings... (Ctrl+,)" Click="SettingsButton_Click">
-                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE713;" /></MenuFlyoutItem.Icon>
-                    </MenuFlyoutItem>
-                    <ToggleMenuFlyoutItem x:Name="CtxStatsForNerdsItem" Text="Stats for Nerds (I)" Click="StatsForNerdsMenu_Click">
+                    <ToggleMenuFlyoutItem x:Name="CtxStatsForNerdsItem" Text="实时播放信息 (I)" Click="StatsForNerdsMenu_Click">
                         <ToggleMenuFlyoutItem.Icon><FontIcon Glyph="&#xE9D9;" /></ToggleMenuFlyoutItem.Icon>
                     </ToggleMenuFlyoutItem>
+                    <MenuFlyoutItem Text="设置... (Ctrl+,)" Click="SettingsButton_Click">
+                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE713;" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="关于与开源致谢 (LGPL)" Click="OpenLicensesButton_Click">
+                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE946;" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
                 </MenuFlyout>
             </rendering:MpvVideoView.ContextFlyout>
         </rendering:MpvVideoView>
 
-        <!-- Layer 2: Welcome / Empty state (shown when no media is loaded) -->
+        <!-- =================================================================== -->
+        <!-- L3: 2.39:1 Anamorphic Cinema Letterbox Bars (0% <-> 12.5% animated) -->
+        <!-- =================================================================== -->
+        <Border
+            x:Name="LetterboxTopBar"
+            VerticalAlignment="Top"
+            HorizontalAlignment="Stretch"
+            Height="0"
+            Background="#FF000000"
+            IsHitTestVisible="False" />
+        <Border
+            x:Name="LetterboxBottomBar"
+            VerticalAlignment="Bottom"
+            HorizontalAlignment="Stretch"
+            Height="0"
+            Background="#FF000000"
+            IsHitTestVisible="False" />
+
+        <!-- =================================================================== -->
+        <!-- L1/Peripheral: §4.1 Real-Time 4-Quadrant Dynamic Ambient Glow Halo  -->
+        <!-- Softly diffuses sampled TL/TR/BL/BR colors across window perimeter  -->
+        <!-- and letterbox/pillarbox black bars without tinting center image!    -->
+        <!-- =================================================================== -->
+        <Grid
+            x:Name="AmbientGlowContainer"
+            HorizontalAlignment="Stretch"
+            VerticalAlignment="Stretch"
+            Opacity="0.66"
+            Visibility="Collapsed"
+            IsHitTestVisible="False">
+            <Grid.OpacityTransition>
+                <ScalarTransition Duration="0:0:0.45" />
+            </Grid.OpacityTransition>
+
+            <Border HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+                <Border.Background>
+                    <RadialGradientBrush Center="0.0,0.0" GradientOrigin="0.0,0.0" RadiusX="0.58" RadiusY="0.58">
+                        <GradientStop x:Name="GlowTLStop" Color="#55228BE6" Offset="0.0" />
+                        <GradientStop Color="#00000000" Offset="1.0" />
+                    </RadialGradientBrush>
+                </Border.Background>
+            </Border>
+            <Border HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+                <Border.Background>
+                    <RadialGradientBrush Center="1.0,0.0" GradientOrigin="1.0,0.0" RadiusX="0.58" RadiusY="0.58">
+                        <GradientStop x:Name="GlowTRStop" Color="#4AF59E0B" Offset="0.0" />
+                        <GradientStop Color="#00000000" Offset="1.0" />
+                    </RadialGradientBrush>
+                </Border.Background>
+            </Border>
+            <Border HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+                <Border.Background>
+                    <RadialGradientBrush Center="0.0,1.0" GradientOrigin="0.0,1.0" RadiusX="0.58" RadiusY="0.58">
+                        <GradientStop x:Name="GlowBLStop" Color="#520E7490" Offset="0.0" />
+                        <GradientStop Color="#00000000" Offset="1.0" />
+                    </RadialGradientBrush>
+                </Border.Background>
+            </Border>
+            <Border HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+                <Border.Background>
+                    <RadialGradientBrush Center="1.0,1.0" GradientOrigin="1.0,1.0" RadiusX="0.58" RadiusY="0.58">
+                        <GradientStop x:Name="GlowBRStop" Color="#4AA855F7" Offset="0.0" />
+                        <GradientStop Color="#00000000" Offset="1.0" />
+                    </RadialGradientBrush>
+                </Border.Background>
+            </Border>
+        </Grid>
+
+        <!-- Non-Playback Empty Welcome State (§2.1 MicaBackdrop visible through translucent backdrop) -->
         <Grid
             x:Name="WelcomeOverlay"
             HorizontalAlignment="Stretch"
             VerticalAlignment="Stretch">
             <Grid.Background>
                 <RadialGradientBrush Center="0.5,0.42" RadiusX="0.65" RadiusY="0.65">
-                    <GradientStop Color="#221E2C48" Offset="0.0" />
-                    <GradientStop Color="#0009090C" Offset="1.0" />
+                    <GradientStop Color="#1F1D2B45" Offset="0.0" />
+                    <GradientStop Color="#00050609" Offset="1.0" />
                 </RadialGradientBrush>
             </Grid.Background>
 
@@ -133,13 +203,12 @@
                 Background="{StaticResource OscAcrylicBrush}"
                 BorderBrush="{StaticResource GlassBorderBrush}"
                 BorderThickness="1"
-                MaxWidth="460">
+                MaxWidth="472">
                 <StackPanel Spacing="18" HorizontalAlignment="Center">
-                    <!-- Minimalist Brand Icon (5 quick taps unlocks Hidden Debug Mode) -->
                     <Image
                         x:Name="WelcomeBrandImage"
-                        Width="72"
-                        Height="72"
+                        Width="68"
+                        Height="68"
                         HorizontalAlignment="Center"
                         Tapped="WelcomeBrandImage_Tapped" />
 
@@ -149,71 +218,86 @@
                             FontSize="24"
                             FontWeight="SemiBold"
                             HorizontalAlignment="Center"
-                            Foreground="#F4FFFFFF" />
+                            Foreground="#F8FFFFFF" />
                         <TextBlock
-                            Text="The modern native Windows 11 media player · Powered by libmpv"
-                            FontSize="13"
+                            Text="无边框架构 · 实时画面环境光融合 · 灵动悬浮毛玻璃胶囊"
+                            FontSize="12.5"
                             Foreground="{StaticResource SubtleTextBrush}"
                             HorizontalAlignment="Center" />
                     </StackPanel>
 
-                    <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Center" Margin="0,6,0,0">
+                    <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center" Margin="0,4,0,0">
                         <Button
                             Click="OpenFileButton_Click"
-                            Style="{StaticResource AccentButtonStyle}"
+                            AutomationProperties.Name="导入本地视频"
+                            Background="#FFFFFFFF"
+                            Foreground="#FF050609"
+                            BorderThickness="0"
                             Padding="20,10"
                             CornerRadius="10">
                             <StackPanel Orientation="Horizontal" Spacing="8">
-                                <FontIcon Glyph="&#xE8E5;" FontSize="14" />
-                                <TextBlock Text="Open Video" FontWeight="SemiBold" />
+                                <FontIcon Glyph="&#xE8E5;" FontSize="14" Foreground="#FF050609" />
+                                <TextBlock Text="导入本地视频" FontWeight="SemiBold" Foreground="#FF050609" />
                             </StackPanel>
                         </Button>
 
                         <Button
                             Click="OpenUrlButton_Click"
+                            AutomationProperties.Name="打开网络流"
                             Padding="16,10"
                             CornerRadius="10"
                             Background="#1AFFFFFF"
-                            BorderBrush="#26FFFFFF">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <FontIcon Glyph="&#xE774;" FontSize="14" />
-                                <TextBlock Text="Open URL" />
+                            BorderBrush="#24FFFFFF"
+                            BorderThickness="1">
+                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                <FontIcon Glyph="&#xE774;" FontSize="13.5" />
+                                <TextBlock Text="网络流" />
                             </StackPanel>
                         </Button>
 
                         <Button
                             Click="OpenNetworkLibraryButton_Click"
+                            AutomationProperties.Name="打开 NAS 媒体库"
                             Padding="16,10"
                             CornerRadius="10"
                             Background="#1AFFFFFF"
-                            BorderBrush="#26FFFFFF">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <FontIcon Glyph="&#xE8CE;" FontSize="14" />
-                                <TextBlock Text="NAS / Library" />
+                            BorderBrush="#24FFFFFF"
+                            BorderThickness="1">
+                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                <FontIcon Glyph="&#xE8CE;" FontSize="13.5" />
+                                <TextBlock Text="NAS 媒体库" />
                             </StackPanel>
                         </Button>
                     </StackPanel>
 
                     <TextBlock
-                        Text="Drag &amp; drop any video or subtitle file here · Space to Play/Pause · F for Fullscreen"
+                        Text="直接将视频或字幕拖入窗口即可播放 · Space 播放/暂停 · I 实时遥测 · C 宽银幕"
                         FontSize="11.5"
                         Foreground="#7AFFFFFF"
                         TextWrapping="Wrap"
-                        TextAlignment="Center"
-                        Margin="0,6,0,0" />
+                        TextAlignment="Center" />
 
-                    <Button
-                        Click="OpenDefaultAppsButton_Click"
-                        HorizontalAlignment="Center"
-                        Background="Transparent"
-                        BorderThickness="0"
-                        Padding="10,4"
-                        CornerRadius="8">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <FontIcon Glyph="&#xE713;" FontSize="12" Foreground="#99FFFFFF" />
-                            <TextBlock Text="Set as Windows Default Video Player" FontSize="11.5" Foreground="#B3FFFFFF" />
-                        </StackPanel>
-                    </Button>
+                    <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Center">
+                        <Button
+                            Click="OpenDefaultAppsButton_Click"
+                            AutomationProperties.Name="设为 Windows 默认视频播放器"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Padding="8,4"
+                            CornerRadius="8">
+                            <TextBlock Text="设为默认播放器" FontSize="11.5" Foreground="#A6FFFFFF" />
+                        </Button>
+                        <TextBlock Text="·" Foreground="#55FFFFFF" VerticalAlignment="Center" />
+                        <Button
+                            Click="OpenLicensesButton_Click"
+                            AutomationProperties.Name="开源致谢与 LGPL 许可证"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Padding="8,4"
+                            CornerRadius="8">
+                            <TextBlock Text="开源致谢 (LGPL)" FontSize="11.5" Foreground="#A6FFFFFF" />
+                        </Button>
+                    </StackPanel>
 
                     <TextBlock
                         x:Name="InitStatusText"
@@ -226,7 +310,7 @@
                     <!-- Continue Watching / Recent History -->
                     <StackPanel x:Name="RecentHistorySection" Spacing="6" Margin="0,4,0,0" Visibility="Collapsed">
                         <Border Height="1" Background="#1AFFFFFF" Margin="0,2,0,4" />
-                        <TextBlock Text="CONTINUE WATCHING" FontSize="10.5" FontWeight="SemiBold" Foreground="#88FFFFFF" />
+                        <TextBlock Text="继续观看 · CONTINUE WATCHING" FontSize="10.5" FontWeight="SemiBold" Foreground="#88FFFFFF" />
                         <ListView
                             x:Name="RecentHistoryList"
                             SelectionMode="None"
@@ -246,9 +330,9 @@
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
                                             <TextBlock Grid.Column="0" Text="{Binding DisplayName}" FontSize="12" Foreground="#EEFFFFFF" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock Grid.Column="1" Text="{Binding SubtitleText}" FontSize="11" Foreground="#88FFFFFF" FontFamily="Cascadia Mono, Consolas, Segoe UI" />
+                                            <TextBlock Grid.Column="1" Text="{Binding SubtitleText}" FontSize="11" Foreground="#88FFFFFF" FontFamily="Cascadia Mono, Consolas" />
                                         </Grid>
-                                        <ProgressBar Grid.Row="1" Minimum="0" Maximum="100" Value="{Binding ProgressPercent}" Height="3" />
+                                        <ProgressBar Grid.Row="1" Minimum="0" Maximum="100" Value="{Binding ProgressPercent}" Height="3" Foreground="#FFFFFFFF" />
                                     </Grid>
                                 </DataTemplate>
                             </ListView.ItemTemplate>
@@ -258,7 +342,7 @@
             </Border>
         </Grid>
 
-        <!-- Layer 2b: Mini Music Mode Overlay (shown automatically for pure audio files) -->
+        <!-- Pure Audio Backdrop Card (when audio-only media is opened) -->
         <Grid
             x:Name="AudioModeOverlay"
             HorizontalAlignment="Stretch"
@@ -266,16 +350,16 @@
             Visibility="Collapsed"
             IsHitTestVisible="False">
             <Grid.Background>
-                <RadialGradientBrush Center="0.5,0.42" RadiusX="0.6" RadiusY="0.6">
-                    <GradientStop Color="#363B82F6" Offset="0.0" />
-                    <GradientStop Color="#166366F1" Offset="0.45" />
-                    <GradientStop Color="#FF09090C" Offset="1.0" />
+                <RadialGradientBrush Center="0.5,0.42" RadiusX="0.62" RadiusY="0.62">
+                    <GradientStop Color="#2E3B82F6" Offset="0.0" />
+                    <GradientStop Color="#166366F1" Offset="0.48" />
+                    <GradientStop Color="#FF050609" Offset="1.0" />
                 </RadialGradientBrush>
             </Grid.Background>
             <Border
                 HorizontalAlignment="Center"
                 VerticalAlignment="Center"
-                Margin="0,0,0,72"
+                Margin="0,0,0,64"
                 Padding="36,30"
                 CornerRadius="22"
                 Background="{StaticResource OscAcrylicBrush}"
@@ -284,137 +368,563 @@
                 MinWidth="340"
                 MaxWidth="460">
                 <StackPanel Spacing="14" HorizontalAlignment="Center">
-                    <Border
-                        Width="104"
-                        Height="104"
-                        CornerRadius="24"
-                        HorizontalAlignment="Center"
-                        BorderBrush="#33FFFFFF"
-                        BorderThickness="1">
-                        <Border.Background>
-                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                <GradientStop Color="#FF1E293B" Offset="0" />
-                                <GradientStop Color="#FF312E81" Offset="0.55" />
-                                <GradientStop Color="#FF0F172A" Offset="1" />
-                            </LinearGradientBrush>
-                        </Border.Background>
-                        <FontIcon Glyph="&#xE8D6;" FontSize="44" Foreground="#F0FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <Border Width="100" Height="100" CornerRadius="22" HorizontalAlignment="Center" BorderBrush="#2EFFFFFF" BorderThickness="1" Background="#1CFFFFFF">
+                        <FontIcon Glyph="&#xE8D6;" FontSize="40" Foreground="#F0FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
-                    <TextBlock
-                        x:Name="AudioTitleText"
-                        Text="Audio Track"
-                        FontSize="18"
-                        FontWeight="SemiBold"
-                        Foreground="#F5FFFFFF"
-                        TextAlignment="Center"
-                        TextTrimming="CharacterEllipsis"
-                        MaxWidth="380" />
-                    <TextBlock
-                        x:Name="AudioArtistText"
-                        Text="Unknown Artist"
-                        FontSize="13"
-                        Foreground="#B0FFFFFF"
-                        TextAlignment="Center"
-                        TextTrimming="CharacterEllipsis"
-                        MaxWidth="380" />
-                    <Border
-                        x:Name="AudioFormatBadge"
-                        HorizontalAlignment="Center"
-                        Padding="10,4"
-                        CornerRadius="12"
-                        Background="#22FFFFFF"
-                        BorderBrush="#24FFFFFF"
-                        BorderThickness="1">
-                        <TextBlock
-                            x:Name="AudioFormatText"
-                            Text="Hi-Res Audio"
-                            FontSize="11"
-                            FontWeight="SemiBold"
-                            FontFamily="Cascadia Mono, Consolas"
-                            Foreground="#93C5FD" />
+                    <TextBlock x:Name="AudioTitleText" Text="Audio Track" FontSize="18" FontWeight="SemiBold" Foreground="#F8FFFFFF" TextAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="380" />
+                    <TextBlock x:Name="AudioArtistText" Text="Unknown Artist" FontSize="13" Foreground="#AAFFFFFF" TextAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="380" />
+                    <Border x:Name="AudioFormatBadge" HorizontalAlignment="Center" Padding="10,4" CornerRadius="10" Background="#1EFFFFFF" BorderBrush="#24FFFFFF" BorderThickness="1">
+                        <TextBlock x:Name="AudioFormatText" Text="Hi-Res Audio" FontSize="11" FontFamily="Cascadia Mono, Consolas" Foreground="#E0F2FE" />
                     </Border>
                 </StackPanel>
             </Border>
         </Grid>
 
-        <!-- Layer 3: Buffering spinner -->
+        <!-- =================================================================== -->
+        <!-- L4 & L7 (Top): §2.1 Top 112px Vignette + §4.2 Win11 Frameless Bar   -->
+        <!-- =================================================================== -->
+        <Grid
+            x:Name="TopChrome"
+            VerticalAlignment="Top"
+            Height="112"
+            Opacity="1">
+            <!-- L4: Top 112px Edge Protection Gradient (#B8000000 -> Transparent) -->
+            <Border Height="112" VerticalAlignment="Top" IsHitTestVisible="False">
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                        <GradientStop Color="#B8000000" Offset="0.0" />
+                        <GradientStop Color="#42000000" Offset="0.52" />
+                        <GradientStop Color="#00000000" Offset="1.0" />
+                    </LinearGradientBrush>
+                </Border.Background>
+            </Border>
+
+            <!-- Left Title + Chapter Pill + Dynamic Spec Badge -->
+            <Grid x:Name="AppTitleBar" VerticalAlignment="Top" Height="48" Margin="0,0,330,0" Padding="18,0,12,0" Background="Transparent">
+                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <TextBlock
+                        x:Name="TitleText"
+                        Text="FluentMPV"
+                        FontSize="14"
+                        FontWeight="Medium"
+                        Foreground="#F4FFFFFF"
+                        TextTrimming="CharacterEllipsis"
+                        MaxWidth="420"
+                        VerticalAlignment="Center"
+                        ToolTipService.ToolTip="FluentMPV" />
+                    <Border
+                        x:Name="ChapterPill"
+                        Visibility="Collapsed"
+                        Padding="9,3"
+                        CornerRadius="12"
+                        Background="#20FFFFFF"
+                        BorderBrush="#1AFFFFFF"
+                        BorderThickness="1"
+                        VerticalAlignment="Center">
+                        <TextBlock
+                            x:Name="ChapterPillText"
+                            Text=""
+                            FontSize="11.5"
+                            Foreground="#D9FFFFFF"
+                            TextTrimming="CharacterEllipsis"
+                            MaxWidth="200" />
+                    </Border>
+                    <Border
+                        x:Name="ResolutionBadge"
+                        Visibility="Collapsed"
+                        Padding="7,3"
+                        CornerRadius="6"
+                        Background="#1AFFFFFF"
+                        BorderBrush="#1AFFFFFF"
+                        BorderThickness="1"
+                        VerticalAlignment="Center">
+                        <TextBlock
+                            x:Name="ResolutionText"
+                            Text=""
+                            FontSize="11"
+                            FontFamily="Cascadia Mono, Consolas"
+                            Typography.NumeralAlignment="Tabular"
+                            Foreground="#CCFFFFFF" />
+                    </Border>
+                </StackPanel>
+            </Grid>
+
+            <!-- Right Auxiliary Pills (Pin · Media Info · Chapters) left of native Win11 Snap Layouts caption buttons -->
+            <StackPanel
+                x:Name="TopUtilityPills"
+                Orientation="Horizontal"
+                Spacing="6"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Top"
+                Margin="0,9,146,0"
+                PointerEntered="Osc_PointerEntered"
+                PointerExited="Osc_PointerExited">
+                <Button
+                    x:Name="AlwaysOnTopPillBtn"
+                    Style="{StaticResource LumenHeaderPillStyle}"
+                    AutomationProperties.Name="窗口置顶"
+                    Click="PinButton_Click"
+                    ToolTipService.ToolTip="窗口置顶">
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <FontIcon x:Name="AlwaysOnTopPillIcon" Glyph="&#xE718;" FontSize="12" />
+                        <TextBlock x:Name="AlwaysOnTopPillText" Text="置顶" FontSize="11.5" />
+                    </StackPanel>
+                </Button>
+
+                <Button
+                    x:Name="InfoPillBtn"
+                    Style="{StaticResource LumenHeaderPillStyle}"
+                    AutomationProperties.Name="实时播放信息"
+                    Padding="8,5"
+                    MinWidth="30"
+                    Click="StatsForNerdsMenu_Click"
+                    ToolTipService.ToolTip="媒体信息 (I)">
+                    <FontIcon Glyph="&#xE946;" FontSize="13" />
+                </Button>
+
+                <Button
+                    x:Name="DrawerTogglePillBtn"
+                    Style="{StaticResource LumenHeaderPillStyle}"
+                    AutomationProperties.Name="章节与播放队列"
+                    Click="ChaptersDrawerButton_Click"
+                    ToolTipService.ToolTip="章节与播放队列">
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <FontIcon Glyph="&#xE8FD;" FontSize="12.5" />
+                        <TextBlock Text="章节" FontSize="11.5" />
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+        </Grid>
+
+        <!-- =================================================================== -->
+        <!-- L4 & L7 (Bottom): §2.1 Bottom 144px Vignette + §4.3 Acrylic Capsule -->
+        <!-- =================================================================== -->
+        <Grid
+            x:Name="BottomChromeContainer"
+            VerticalAlignment="Bottom"
+            HorizontalAlignment="Stretch"
+            Opacity="0"
+            IsHitTestVisible="False">
+
+            <!-- L4: Bottom 144px Edge Protection Gradient (#B8000000 -> Transparent) -->
+            <Border Height="144" VerticalAlignment="Bottom" IsHitTestVisible="False">
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                        <GradientStop Color="#00000000" Offset="0.0" />
+                        <GradientStop Color="#38000000" Offset="0.46" />
+                        <GradientStop Color="#B8000000" Offset="1.0" />
+                    </LinearGradientBrush>
+                </Border.Background>
+            </Border>
+
+            <!-- §4.3 Detached Floating In-App Acrylic Capsule -->
+            <Border
+                x:Name="FloatingOsc"
+                VerticalAlignment="Bottom"
+                HorizontalAlignment="Stretch"
+                Margin="18,0,18,15"
+                MaxWidth="960"
+                CornerRadius="16"
+                Background="{StaticResource OscAcrylicBrush}"
+                BorderBrush="{StaticResource GlassBorderBrush}"
+                BorderThickness="1"
+                PointerEntered="Osc_PointerEntered"
+                PointerExited="Osc_PointerExited">
+                <Grid>
+                    <!-- §2.1 Subtle 1px rgba(255,255,255,0.12) inner top specular highlight -->
+                    <Border
+                        VerticalAlignment="Top"
+                        Height="1"
+                        Margin="14,0,14,0"
+                        Background="{StaticResource GlassInnerHighlightBrush}"
+                        IsHitTestVisible="False" />
+
+                    <Grid Padding="16,8,16,10" RowSpacing="4">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <!-- Row 1: Segmented Chapter Scrubber (4px -> 7px hover bloom + Spring-Scaled White Thumb) -->
+                        <Grid
+                            x:Name="CinemaSeekHost"
+                            Grid.Row="0"
+                            Height="22"
+                            Background="Transparent"
+                            VerticalAlignment="Center"
+                            AutomationProperties.Name="视频进度条"
+                            SizeChanged="CinemaSeekHost_SizeChanged"
+                            PointerEntered="CinemaSeekHost_PointerEntered"
+                            PointerMoved="CinemaSeekHost_PointerMoved"
+                            PointerExited="CinemaSeekHost_PointerExited"
+                            PointerPressed="CinemaSeekHost_PointerPressed"
+                            PointerReleased="CinemaSeekHost_PointerReleased"
+                            PointerCaptureLost="CinemaSeekHost_PointerCaptureLost"
+                            PointerWheelChanged="Timeline_PointerWheelChanged">
+                            <Grid
+                                x:Name="TimelineSegmentsGrid"
+                                ColumnSpacing="4"
+                                VerticalAlignment="Center"
+                                Height="4" />
+
+                            <!-- Glowing White Scrubber Thumb (14x14, Scale 0 -> 1 elastic pop-in) -->
+                            <Border
+                                x:Name="CinemaSeekThumb"
+                                Width="14"
+                                Height="14"
+                                CornerRadius="7"
+                                Background="#FFFFFFFF"
+                                BorderBrush="#33000000"
+                                BorderThickness="1"
+                                HorizontalAlignment="Left"
+                                VerticalAlignment="Center"
+                                IsHitTestVisible="False" />
+                        </Grid>
+
+                        <!-- Row 2: Streamlined Transport & Utility Controls -->
+                        <Grid Grid.Row="1">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Left Cluster: Prev Chapter · -5s · 36x36 White Play · +5s · Next Chapter · Mute+Volume · Tabular Time -->
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <Button
+                                    x:Name="PrevItemBtn"
+                                    Style="{StaticResource OscIconButtonStyle}"
+                                    AutomationProperties.Name="上一章节"
+                                    Click="PrevChapterOrTrack_Click"
+                                    ToolTipService.ToolTip="上一章节 / 上一集">
+                                    <FontIcon Glyph="&#xE892;" FontSize="13.5" />
+                                </Button>
+
+                                <Button
+                                    x:Name="SeekBackBtn"
+                                    Style="{StaticResource OscIconButtonStyle}"
+                                    AutomationProperties.Name="后退 5 秒"
+                                    Click="SeekBackButton_Click"
+                                    ToolTipService.ToolTip="后退 5 秒 (←)">
+                                    <FontIcon Glyph="&#xED3C;" FontSize="15" />
+                                </Button>
+
+                                <!-- §4.3 36x36 Pure White Play/Pause Circle (hover 1.05, press 0.95) -->
+                                <Button
+                                    x:Name="PlayPauseButton"
+                                    Style="{StaticResource PrimaryPlayButtonStyle}"
+                                    AutomationProperties.Name="播放与暂停"
+                                    Margin="3,0"
+                                    CenterPoint="18,18,0"
+                                    PointerEntered="PlayPauseButton_PointerEntered"
+                                    PointerExited="PlayPauseButton_PointerExited"
+                                    PointerPressed="PlayPauseButton_PointerPressed"
+                                    PointerReleased="PlayPauseButton_PointerReleased"
+                                    Click="PlayPauseButton_Click"
+                                    ToolTipService.ToolTip="播放 / 暂停 (Space)">
+                                    <Button.ScaleTransition>
+                                        <Vector3Transition Duration="0:0:0.16" />
+                                    </Button.ScaleTransition>
+                                    <FontIcon x:Name="PlayPauseIcon" Glyph="&#xE768;" FontSize="15" Foreground="#FF050609" />
+                                </Button>
+
+                                <Button
+                                    x:Name="SeekForwardBtn"
+                                    Style="{StaticResource OscIconButtonStyle}"
+                                    AutomationProperties.Name="前进 5 秒"
+                                    Click="SeekForwardButton_Click"
+                                    ToolTipService.ToolTip="前进 5 秒 (→)">
+                                    <FontIcon Glyph="&#xED3D;" FontSize="15" />
+                                </Button>
+
+                                <Button
+                                    x:Name="NextItemBtn"
+                                    Style="{StaticResource OscIconButtonStyle}"
+                                    AutomationProperties.Name="下一章节"
+                                    Click="NextChapterOrTrack_Click"
+                                    ToolTipService.ToolTip="下一章节 / 下一集">
+                                    <FontIcon Glyph="&#xE893;" FontSize="13.5" />
+                                </Button>
+
+                                <!-- Mute + Clean Glass Volume Slider -->
+                                <StackPanel Orientation="Horizontal" Spacing="4" Margin="6,0,0,0" VerticalAlignment="Center">
+                                    <Button
+                                        x:Name="MuteButton"
+                                        Style="{StaticResource OscIconButtonStyle}"
+                                        AutomationProperties.Name="静音切换"
+                                        Click="MuteButton_Click"
+                                        ToolTipService.ToolTip="静音 (M)">
+                                        <FontIcon x:Name="VolumeIcon" Glyph="&#xE767;" FontSize="14" />
+                                    </Button>
+                                    <Slider
+                                        x:Name="VolumeSlider"
+                                        AutomationProperties.Name="音量滑块"
+                                        Width="76"
+                                        Minimum="0"
+                                        Maximum="150"
+                                        Value="100"
+                                        IsTabStop="True"
+                                        VerticalAlignment="Center"
+                                        ValueChanged="VolumeSlider_ValueChanged"
+                                        ToolTipService.ToolTip="音量 (↑ / ↓)" />
+                                </StackPanel>
+
+                                <!-- Clickable Tabular Monospace Time Readout -->
+                                <Button
+                                    x:Name="TimeDisplayBtn"
+                                    AutomationProperties.Name="切换总时长与剩余时长"
+                                    Click="ToggleRemainingTime_Click"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    CornerRadius="6"
+                                    Padding="8,4"
+                                    Margin="4,0,0,0"
+                                    MinHeight="26"
+                                    ToolTipService.ToolTip="点击切换总时长 / 剩余时长">
+                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                        <TextBlock
+                                            x:Name="CurrentTimeText"
+                                            Text="00:00"
+                                            FontSize="12"
+                                            FontFamily="Cascadia Mono, Consolas"
+                                            Typography.NumeralAlignment="Tabular"
+                                            Foreground="#EBFFFFFF" />
+                                        <TextBlock Text="/" FontSize="12" FontFamily="Cascadia Mono, Consolas" Foreground="#73FFFFFF" />
+                                        <TextBlock
+                                            x:Name="DurationText"
+                                            Text="00:00"
+                                            FontSize="12"
+                                            FontFamily="Cascadia Mono, Consolas"
+                                            Typography.NumeralAlignment="Tabular"
+                                            Foreground="#B3FFFFFF" />
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+
+                            <!-- Right Utility Cluster: Speed · Subtitles/Audio · Visual/Ambient · PiP (CompactOverlay) · Fullscreen -->
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                                <Button
+                                    x:Name="SpeedButton"
+                                    Style="{StaticResource OscIconButtonStyle}"
+                                    AutomationProperties.Name="切换播放倍速"
+                                    Click="QuickCycleSpeed_Click"
+                                    Padding="8,4"
+                                    MinWidth="44"
+                                    ToolTipService.ToolTip="切换倍速 ([ / ])">
+                                    <TextBlock
+                                        x:Name="SpeedLabel"
+                                        Text="1.0×"
+                                        FontSize="12"
+                                        FontFamily="Cascadia Mono, Consolas"
+                                        Typography.NumeralAlignment="Tabular"
+                                        Foreground="#D9FFFFFF" />
+                                </Button>
+
+                                <Button
+                                    x:Name="SubPopoverBtn"
+                                    Style="{StaticResource OscIconButtonStyle}"
+                                    AutomationProperties.Name="字幕与音轨设置"
+                                    Click="SubPopoverBtn_Click"
+                                    ToolTipService.ToolTip="字幕与音轨 (S)">
+                                    <Grid Width="18" Height="18">
+                                        <FontIcon Glyph="&#xED1E;" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        <Border
+                                            x:Name="SubActiveDot"
+                                            Width="5"
+                                            Height="5"
+                                            CornerRadius="3"
+                                            Background="#38BDF8"
+                                            HorizontalAlignment="Right"
+                                            VerticalAlignment="Bottom"
+                                            Visibility="Collapsed" />
+                                    </Grid>
+                                </Button>
+
+                                <Button
+                                    x:Name="SettingsPopoverBtn"
+                                    Style="{StaticResource OscIconButtonStyle}"
+                                    AutomationProperties.Name="画质与环境光设置"
+                                    Click="SettingsPopoverBtn_Click"
+                                    ToolTipService.ToolTip="画质、倍速与环境光">
+                                    <FontIcon Glyph="&#xE9E9;" FontSize="14" />
+                                </Button>
+
+                                <Button
+                                    x:Name="PipButton"
+                                    Style="{StaticResource OscIconButtonStyle}"
+                                    AutomationProperties.Name="画中画模式"
+                                    Click="PipButton_Click"
+                                    ToolTipService.ToolTip="画中画模式 (CompactOverlay)">
+                                    <FontIcon x:Name="PipIcon" Glyph="&#xE8A7;" FontSize="14" />
+                                </Button>
+
+                                <Button
+                                    x:Name="FullscreenButton"
+                                    Style="{StaticResource OscIconButtonStyle}"
+                                    AutomationProperties.Name="全屏切换"
+                                    Click="FullscreenButton_Click"
+                                    ToolTipService.ToolTip="全屏 (F)">
+                                    <FontIcon x:Name="FullscreenIcon" Glyph="&#xE740;" FontSize="14" />
+                                </Button>
+                            </StackPanel>
+                        </Grid>
+                    </Grid>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- §4.3 176px Hover Storyboard Thumbnail Preview Card (In-App Acrylic, 240x135 16:9 frame + corner badge + chapter) -->
         <Border
-            x:Name="BufferingBadge"
-            HorizontalAlignment="Center"
-            VerticalAlignment="Center"
-            Padding="18,12"
-            CornerRadius="14"
-            Background="{StaticResource OsdPillBrush}"
+            x:Name="SeekPreviewCard"
+            HorizontalAlignment="Left"
+            VerticalAlignment="Bottom"
+            Margin="0,0,0,104"
+            Width="176"
+            Padding="6"
+            CornerRadius="12"
+            Background="{StaticResource OscAcrylicBrush}"
             BorderBrush="{StaticResource GlassBorderBrush}"
             BorderThickness="1"
             Visibility="Collapsed"
             IsHitTestVisible="False">
-            <StackPanel Orientation="Horizontal" Spacing="12">
-                <ProgressRing IsActive="True" Width="20" Height="20" />
-                <TextBlock Text="Buffering..." VerticalAlignment="Center" FontSize="13" Foreground="#E6FFFFFF" />
+            <Border.RenderTransform>
+                <TranslateTransform x:Name="SeekPreviewTranslate" X="0" />
+            </Border.RenderTransform>
+            <StackPanel Spacing="4">
+                <Border
+                    x:Name="SeekPreviewImageHost"
+                    Width="162"
+                    Height="91"
+                    CornerRadius="8"
+                    Background="#FF050609"
+                    Visibility="Collapsed">
+                    <Grid>
+                        <Image x:Name="SeekPreviewImage" Stretch="UniformToFill" Width="162" Height="91" />
+                        <Border
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Bottom"
+                            Margin="0,0,5,5"
+                            Padding="5,2"
+                            CornerRadius="4"
+                            Background="#C8000000">
+                            <TextBlock
+                                x:Name="SeekPreviewOverlayTimeText"
+                                Text="00:00"
+                                FontSize="10.5"
+                                FontFamily="Cascadia Mono, Consolas"
+                                Typography.NumeralAlignment="Tabular"
+                                Foreground="#FFFFFFFF" />
+                        </Border>
+                    </Grid>
+                </Border>
+                <TextBlock
+                    x:Name="SeekPreviewTimeText"
+                    Text="00:00"
+                    FontSize="11.5"
+                    FontWeight="SemiBold"
+                    FontFamily="Cascadia Mono, Consolas"
+                    Typography.NumeralAlignment="Tabular"
+                    Foreground="#F4FFFFFF"
+                    HorizontalAlignment="Center"
+                    Margin="4,1" />
+                <TextBlock
+                    x:Name="SeekPreviewChapterText"
+                    Text=""
+                    FontSize="11"
+                    FontWeight="Medium"
+                    Foreground="#E6FFFFFF"
+                    HorizontalAlignment="Center"
+                    TextTrimming="CharacterEllipsis"
+                    MaxWidth="160"
+                    Visibility="Collapsed" />
             </StackPanel>
         </Border>
 
-        <!-- Layer 4: Minimalist glass OSD feedback pill (Volume / Seek / Speed / Screenshot) -->
-        <Border
-            x:Name="OsdFeedbackPill"
-            HorizontalAlignment="Center"
-            VerticalAlignment="Top"
-            Margin="0,68,0,0"
-            Padding="16,9"
-            CornerRadius="20"
-            Background="{StaticResource OsdPillBrush}"
-            BorderBrush="{StaticResource GlassBorderBrush}"
-            BorderThickness="1"
+        <!-- Dedicated CompactOverlay Picture-in-Picture Minimal HUD (safe below Win11 CompactOverlay return button) -->
+        <Grid
+            x:Name="PipOverlay"
+            HorizontalAlignment="Stretch"
+            VerticalAlignment="Stretch"
+            Visibility="Collapsed"
             Opacity="0"
-            IsHitTestVisible="False">
-            <Border.OpacityTransition>
+            Background="Transparent">
+            <Grid.OpacityTransition>
                 <ScalarTransition Duration="0:0:0.18" />
-            </Border.OpacityTransition>
-            <StackPanel Orientation="Horizontal" Spacing="8">
-                <FontIcon x:Name="OsdIcon" Glyph="&#xE767;" FontSize="14" Foreground="#E6FFFFFF" />
-                <TextBlock x:Name="OsdText" Text="" FontSize="13" FontWeight="Medium" Foreground="#F4FFFFFF" />
-            </StackPanel>
-        </Border>
+            </Grid.OpacityTransition>
 
-        <!-- Layer 4b: YouTube-style "Stats for Nerds" Floating Telemetry HUD (Toggle with 'I' or Right-Click) -->
+            <StackPanel
+                Orientation="Horizontal"
+                Spacing="14"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                PointerEntered="Osc_PointerEntered"
+                PointerExited="Osc_PointerExited">
+                <Button Style="{StaticResource OscIconButtonStyle}" AutomationProperties.Name="画中画后退5秒" Background="#B80B0D14" Width="36" Height="36" CornerRadius="18" Click="SeekBackButton_Click">
+                    <FontIcon Glyph="&#xED3C;" FontSize="13.5" />
+                </Button>
+                <Button Style="{StaticResource PrimaryPlayButtonStyle}" AutomationProperties.Name="画中画播放暂停" Width="44" Height="44" CornerRadius="22" Click="PlayPauseButton_Click">
+                    <FontIcon x:Name="PipPlayPauseIcon" Glyph="&#xE768;" FontSize="16" Foreground="#FF050609" />
+                </Button>
+                <Button Style="{StaticResource OscIconButtonStyle}" AutomationProperties.Name="画中画前进5秒" Background="#B80B0D14" Width="36" Height="36" CornerRadius="18" Click="SeekForwardButton_Click">
+                    <FontIcon Glyph="&#xED3D;" FontSize="13.5" />
+                </Button>
+            </StackPanel>
+
+            <Grid
+                x:Name="PipSeekHost"
+                VerticalAlignment="Bottom"
+                Height="14"
+                Background="Transparent"
+                PointerEntered="Osc_PointerEntered"
+                PointerExited="Osc_PointerExited"
+                PointerPressed="PipSeekHost_PointerPressed">
+                <Border VerticalAlignment="Bottom" Height="4" Background="#48FFFFFF">
+                    <Border x:Name="PipSeekFill" HorizontalAlignment="Left" Width="0" Background="#FFFFFFFF" />
+                </Border>
+            </Grid>
+        </Grid>
+
+        <!-- =================================================================== -->
+        <!-- L8: §4.6.4 Real-Time Media Telemetry HUD (Shortcut I + 4 Swatches)  -->
+        <!-- =================================================================== -->
         <Border
             x:Name="StatsForNerdsOverlay"
             HorizontalAlignment="Left"
             VerticalAlignment="Top"
-            Margin="18,54,0,0"
-            Width="380"
-            Padding="14,11"
-            CornerRadius="12"
-            Background="#DC0B0D14"
-            BorderBrush="#28FFFFFF"
+            Margin="20,62,0,0"
+            Width="286"
+            Padding="14,12"
+            CornerRadius="14"
+            Background="{StaticResource OscAcrylicBrush}"
+            BorderBrush="{StaticResource GlassBorderBrush}"
             BorderThickness="1"
-            Visibility="Collapsed">
-            <StackPanel Spacing="6">
+            Visibility="Collapsed"
+            PointerEntered="Osc_PointerEntered"
+            PointerExited="Osc_PointerExited">
+            <StackPanel Spacing="7">
                 <Grid>
                     <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
-                        <FontIcon Glyph="&#xE9D9;" FontSize="12" Foreground="#60A5FA" />
-                        <TextBlock Text="STATS FOR NERDS" FontSize="11" FontWeight="SemiBold" Foreground="#F0FFFFFF" CharacterSpacing="60" />
+                        <Border Width="7" Height="7" CornerRadius="4" Background="#34D399" VerticalAlignment="Center" />
+                        <TextBlock Text="实时播放信息" FontSize="12" FontWeight="SemiBold" Foreground="#F6FFFFFF" />
                     </StackPanel>
                     <Button
                         HorizontalAlignment="Right"
+                        AutomationProperties.Name="关闭实时播放信息"
                         Click="CloseStatsForNerds_Click"
                         Background="Transparent"
                         BorderThickness="0"
                         Padding="4"
                         MinWidth="22"
                         MinHeight="22"
-                        CornerRadius="6"
-                        ToolTipService.ToolTip="Close (I)">
+                        CornerRadius="6">
                         <FontIcon Glyph="&#xE711;" FontSize="10" Foreground="#AAFFFFFF" />
                     </Button>
                 </Grid>
 
                 <Border Height="1" Background="#1AFFFFFF" />
 
-                <Grid RowSpacing="4" ColumnSpacing="10">
+                <Grid RowSpacing="5" ColumnSpacing="8">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="96" />
+                        <ColumnDefinition Width="82" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
                     <Grid.RowDefinitions>
@@ -426,40 +936,553 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
-                    <TextBlock Grid.Row="0" Grid.Column="0" Text="Decoder" FontSize="11" Foreground="#88FFFFFF" />
-                    <TextBlock x:Name="NerdDecoderText" Grid.Row="0" Grid.Column="1" Text="—" FontSize="11" FontWeight="SemiBold" FontFamily="Cascadia Mono, Consolas" Foreground="#4ADE80" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Grid.Row="0" Grid.Column="0" Text="视频编码" FontSize="11" Foreground="#80FFFFFF" />
+                    <TextBlock x:Name="NerdVideoCodecText" Grid.Row="0" Grid.Column="1" Text="—" FontSize="11" FontFamily="Cascadia Mono, Consolas" Typography.NumeralAlignment="Tabular" Foreground="#E8FFFFFF" TextAlignment="Right" TextTrimming="CharacterEllipsis" />
 
-                    <TextBlock Grid.Row="1" Grid.Column="0" Text="Viewport / FPS" FontSize="11" Foreground="#88FFFFFF" />
-                    <TextBlock x:Name="NerdResFpsText" Grid.Row="1" Grid.Column="1" Text="—" FontSize="11" FontFamily="Cascadia Mono, Consolas" Foreground="#E8FFFFFF" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Grid.Row="1" Grid.Column="0" Text="分辨率 / 帧率" FontSize="11" Foreground="#80FFFFFF" />
+                    <TextBlock x:Name="NerdResFpsText" Grid.Row="1" Grid.Column="1" Text="—" FontSize="11" FontFamily="Cascadia Mono, Consolas" Typography.NumeralAlignment="Tabular" Foreground="#E8FFFFFF" TextAlignment="Right" TextTrimming="CharacterEllipsis" />
 
-                    <TextBlock Grid.Row="2" Grid.Column="0" Text="Video Codec" FontSize="11" Foreground="#88FFFFFF" />
-                    <TextBlock x:Name="NerdVideoCodecText" Grid.Row="2" Grid.Column="1" Text="—" FontSize="11" FontFamily="Cascadia Mono, Consolas" Foreground="#E8FFFFFF" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Grid.Row="2" Grid.Column="0" Text="色彩空间" FontSize="11" Foreground="#80FFFFFF" />
+                    <TextBlock x:Name="NerdColorText" Grid.Row="2" Grid.Column="1" Text="—" FontSize="11" FontFamily="Cascadia Mono, Consolas" Foreground="#E8FFFFFF" TextAlignment="Right" TextTrimming="CharacterEllipsis" />
 
-                    <TextBlock Grid.Row="3" Grid.Column="0" Text="Audio" FontSize="11" Foreground="#88FFFFFF" />
-                    <TextBlock x:Name="NerdAudioCodecText" Grid.Row="3" Grid.Column="1" Text="—" FontSize="11" FontFamily="Cascadia Mono, Consolas" Foreground="#E8FFFFFF" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Grid.Row="3" Grid.Column="0" Text="硬件解码" FontSize="11" Foreground="#80FFFFFF" />
+                    <TextBlock x:Name="NerdDecoderText" Grid.Row="3" Grid.Column="1" Text="—" FontSize="11" FontWeight="SemiBold" FontFamily="Cascadia Mono, Consolas" Foreground="#6EE7B7" TextAlignment="Right" TextTrimming="CharacterEllipsis" />
 
-                    <TextBlock Grid.Row="4" Grid.Column="0" Text="Color / Format" FontSize="11" Foreground="#88FFFFFF" />
-                    <TextBlock x:Name="NerdColorText" Grid.Row="4" Grid.Column="1" Text="—" FontSize="11" FontFamily="Cascadia Mono, Consolas" Foreground="#E8FFFFFF" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Grid.Row="4" Grid.Column="0" Text="音频流" FontSize="11" Foreground="#80FFFFFF" />
+                    <TextBlock x:Name="NerdAudioCodecText" Grid.Row="4" Grid.Column="1" Text="—" FontSize="11" FontFamily="Cascadia Mono, Consolas" Foreground="#E8FFFFFF" TextAlignment="Right" TextTrimming="CharacterEllipsis" />
 
-                    <TextBlock Grid.Row="5" Grid.Column="0" Text="Dropped / Sync" FontSize="11" Foreground="#88FFFFFF" />
-                    <TextBlock x:Name="NerdDropSyncText" Grid.Row="5" Grid.Column="1" Text="—" FontSize="11" FontFamily="Cascadia Mono, Consolas" Foreground="#E8FFFFFF" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Grid.Row="5" Grid.Column="0" Text="丢帧率" FontSize="11" Foreground="#80FFFFFF" />
+                    <TextBlock x:Name="NerdDropSyncText" Grid.Row="5" Grid.Column="1" Text="—" FontSize="11" FontFamily="Cascadia Mono, Consolas" Typography.NumeralAlignment="Tabular" Foreground="#6EE7B7" TextAlignment="Right" TextTrimming="CharacterEllipsis" />
 
-                    <TextBlock Grid.Row="6" Grid.Column="0" Text="RAM Cache" FontSize="11" Foreground="#88FFFFFF" />
-                    <TextBlock x:Name="NerdCacheText" Grid.Row="6" Grid.Column="1" Text="—" FontSize="11" FontFamily="Cascadia Mono, Consolas" Foreground="#E8FFFFFF" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Grid.Row="6" Grid.Column="0" Text="缓冲 / 性能" FontSize="11" Foreground="#80FFFFFF" />
+                    <TextBlock x:Name="NerdPerfText" Grid.Row="6" Grid.Column="1" Text="—" FontSize="11" FontFamily="Cascadia Mono, Consolas" Typography.NumeralAlignment="Tabular" Foreground="#93C5FD" TextAlignment="Right" TextTrimming="CharacterEllipsis" />
 
-                    <TextBlock Grid.Row="7" Grid.Column="0" Text="Process Perf" FontSize="11" Foreground="#88FFFFFF" />
-                    <TextBlock x:Name="NerdPerfText" Grid.Row="7" Grid.Column="1" Text="—" FontSize="11" FontFamily="Cascadia Mono, Consolas" Foreground="#93C5FD" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="NerdCacheText" Grid.Row="7" Grid.Column="0" Grid.ColumnSpan="2" Visibility="Collapsed" />
+                </Grid>
 
-                    <TextBlock Grid.Row="8" Grid.Column="0" Text="GPU Bridge" FontSize="11" Foreground="#88FFFFFF" />
-                    <TextBlock Grid.Row="8" Grid.Column="1" Text="WGL_NV_DX_interop2 + D3D11 Copy" FontSize="11" FontFamily="Cascadia Mono, Consolas" Foreground="#B8FFFFFF" TextTrimming="CharacterEllipsis" />
+                <!-- §4.6.4 Live 4-Quadrant Ambient Glow Swatches -->
+                <Border Height="1" Background="#1AFFFFFF" />
+                <Grid>
+                    <TextBlock Text="环境光实时采样" FontSize="11" Foreground="#80FFFFFF" VerticalAlignment="Center" />
+                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <Border x:Name="SwatchTL" Width="12" Height="12" CornerRadius="6" Background="#228BE6" BorderBrush="#4DFFFFFF" BorderThickness="1" />
+                        <Border x:Name="SwatchTR" Width="12" Height="12" CornerRadius="6" Background="#F59E0B" BorderBrush="#4DFFFFFF" BorderThickness="1" />
+                        <Border x:Name="SwatchBL" Width="12" Height="12" CornerRadius="6" Background="#0E7490" BorderBrush="#4DFFFFFF" BorderThickness="1" />
+                        <Border x:Name="SwatchBR" Width="12" Height="12" CornerRadius="6" Background="#A855F7" BorderBrush="#4DFFFFFF" BorderThickness="1" />
+                    </StackPanel>
                 </Grid>
             </StackPanel>
         </Border>
 
-        <!-- Layer 4c: Hidden Developer Debug Console HUD (Ctrl+Shift+D, 5-tap logo, or -debug) -->
+        <!-- =================================================================== -->
+        <!-- L9 (Popovers & Right 288px Slide-Over Drawer): §4.6                 -->
+        <!-- =================================================================== -->
+
+        <!-- Popover 1: Subtitles & Audio Tracks -->
+        <Border
+            x:Name="SubPopover"
+            HorizontalAlignment="Right"
+            VerticalAlignment="Bottom"
+            Margin="0,0,66,98"
+            Width="296"
+            Padding="16"
+            CornerRadius="16"
+            Background="{StaticResource OscAcrylicBrush}"
+            BorderBrush="{StaticResource GlassBorderBrush}"
+            BorderThickness="1"
+            Visibility="Collapsed"
+            PointerEntered="Osc_PointerEntered"
+            PointerExited="Osc_PointerExited">
+            <StackPanel Spacing="12">
+                <Grid>
+                    <TextBlock Text="字幕与音轨" FontSize="13.5" FontWeight="SemiBold" Foreground="#FCFFFFFF" />
+                    <TextBlock Text="智能避让已开启" FontSize="11" Foreground="#80FFFFFF" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                </Grid>
+                <Border Height="1" Background="#1AFFFFFF" />
+
+                <!-- §4.5 4-Mode Subtitle Language Switcher (Dual / zh / en / off, Shortcut S) -->
+                <StackPanel Spacing="6">
+                    <TextBlock Text="字幕语言 (快捷键 S)" FontSize="11" Foreground="#99FFFFFF" />
+                    <Grid ColumnSpacing="6" RowSpacing="6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <Button x:Name="SubModeDualBtn" Grid.Row="0" Grid.Column="0" Style="{StaticResource LumenOptionPillStyle}" AutomationProperties.Name="中英双语字幕" Click="SubModePill_Click" Tag="dual" Content="中英双语" />
+                        <Button x:Name="SubModeZhBtn" Grid.Row="0" Grid.Column="1" Style="{StaticResource LumenOptionPillStyle}" AutomationProperties.Name="简体中文字幕" Click="SubModePill_Click" Tag="zh" Content="简体中文" />
+                        <Button x:Name="SubModeEnBtn" Grid.Row="1" Grid.Column="0" Style="{StaticResource LumenOptionPillStyle}" AutomationProperties.Name="英文字幕" Click="SubModePill_Click" Tag="en" Content="English" />
+                        <Button x:Name="SubModeOffBtn" Grid.Row="1" Grid.Column="1" Style="{StaticResource LumenOptionPillStyle}" AutomationProperties.Name="关闭字幕" Click="SubModePill_Click" Tag="off" Content="关闭字幕" />
+                    </Grid>
+                </StackPanel>
+
+                <!-- §4.5 Subtitle Appearance Style -->
+                <StackPanel Spacing="6">
+                    <TextBlock Text="字幕外观" FontSize="11" Foreground="#99FFFFFF" />
+                    <Grid ColumnSpacing="6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="SubStyleCleanBtn" Grid.Column="0" Style="{StaticResource LumenOptionPillStyle}" AutomationProperties.Name="电影无框描边字幕" Click="SubStyleQuick_Click" Tag="clean" Content="电影无框描边" />
+                        <Button x:Name="SubStylePillBtn" Grid.Column="1" Style="{StaticResource LumenOptionPillStyle}" AutomationProperties.Name="毛玻璃衬底字幕" Click="SubStyleQuick_Click" Tag="pill" Content="毛玻璃衬底" />
+                    </Grid>
+                </StackPanel>
+
+                <!-- Dynamic Audio Tracks List -->
+                <StackPanel Spacing="6">
+                    <Border Height="1" Background="#1AFFFFFF" />
+                    <TextBlock Text="音轨选择" FontSize="11" Foreground="#99FFFFFF" />
+                    <StackPanel x:Name="PopoverAudioTrackList" Spacing="4" />
+                </StackPanel>
+
+                <Grid ColumnSpacing="6">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Button Grid.Column="0" Style="{StaticResource LumenOptionPillStyle}" AutomationProperties.Name="加载外挂字幕" Click="LoadSubtitleButton_Click" Content="+ 加载外挂字幕" FontSize="11.5" />
+                    <Button Grid.Column="1" Style="{StaticResource LumenOptionPillStyle}" AutomationProperties.Name="更多字幕设置" Click="TracksDrawerButton_Click" Content="更多 →" Padding="10,6" FontSize="11.5" />
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <!-- Popover 2: Visual, Speed & Dynamic Ambient Glow -->
+        <Border
+            x:Name="SettingsPopover"
+            HorizontalAlignment="Right"
+            VerticalAlignment="Bottom"
+            Margin="0,0,22,98"
+            Width="320"
+            Padding="16"
+            CornerRadius="16"
+            Background="{StaticResource OscAcrylicBrush}"
+            BorderBrush="{StaticResource GlassBorderBrush}"
+            BorderThickness="1"
+            Visibility="Collapsed"
+            PointerEntered="Osc_PointerEntered"
+            PointerExited="Osc_PointerExited">
+            <StackPanel Spacing="11">
+                <Grid>
+                    <TextBlock Text="画质、倍速与环境光" FontSize="13.5" FontWeight="SemiBold" Foreground="#FCFFFFFF" VerticalAlignment="Center" />
+                    <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right">
+                        <Button x:Name="PinControlsPillBtn" Style="{StaticResource LumenOptionPillStyle}" AutomationProperties.Name="切换控制栏常驻" Padding="8,4" FontSize="11" Click="PinControlsButton_Click" Content="智能隐藏" />
+                        <Button Style="{StaticResource LumenOptionPillStyle}" AutomationProperties.Name="打开全部设置" Padding="8,4" FontSize="11" Click="SettingsButton_Click" Content="设置" />
+                    </StackPanel>
+                </Grid>
+                <Border Height="1" Background="#1AFFFFFF" />
+
+                <!-- Playback Speed -->
+                <StackPanel Spacing="6">
+                    <Grid>
+                        <TextBlock Text="播放速度" FontSize="11" Foreground="#99FFFFFF" />
+                        <TextBlock x:Name="PopoverSpeedReadout" Text="1.0×" FontSize="11" FontFamily="Cascadia Mono, Consolas" Typography.NumeralAlignment="Tabular" Foreground="#FFFFFFFF" HorizontalAlignment="Right" />
+                    </Grid>
+                    <Grid ColumnSpacing="5">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="PopSpeed05" Grid.Column="0" Style="{StaticResource LumenOptionPillStyle}" AutomationProperties.Name="0.5倍速" Padding="4,6" Click="SpeedMenu_Click" Tag="0.5" Content="0.5×" FontFamily="Cascadia Mono, Consolas" />
+                        <Button x:Name="PopSpeed10" Grid.Column="1" Style="{StaticResource LumenOptionPillStyle}" AutomationProperties.Name="1.0倍速" Padding="4,6" Click="SpeedMenu_Click" Tag="1.0" Content="1.0×" FontFamily="Cascadia Mono, Consolas" />
+                        <Button x:Name="PopSpeed125" Grid.Column="2" Style="{StaticResource LumenOptionPillStyle}" AutomationProperties.Name="1.25倍速" Padding="4,6" Click="SpeedMenu_Click" Tag="1.25" Content="1.25×" FontFamily="Cascadia Mono, Consolas" />
+                        <Button x:Name="PopSpeed15" Grid.Column="3" Style="{StaticResource LumenOptionPillStyle}" AutomationProperties.Name="1.5倍速" Padding="4,6" Click="SpeedMenu_Click" Tag="1.5" Content="1.5×" FontFamily="Cascadia Mono, Consolas" />
+                        <Button x:Name="PopSpeed20" Grid.Column="4" Style="{StaticResource LumenOptionPillStyle}" AutomationProperties.Name="2.0倍速" Padding="4,6" Click="SpeedMenu_Click" Tag="2.0" Content="2.0×" FontFamily="Cascadia Mono, Consolas" />
+                    </Grid>
+                </StackPanel>
+
+                <!-- §4.6.2 Color Preset (HDR Tone-Mapping): 原色 HDR / 胶片暖调 / 鲜明增强 / 黑白 Noir -->
+                <StackPanel Spacing="6">
+                    <TextBlock Text="色彩预设 (HDR Tone-Mapping)" FontSize="11" Foreground="#99FFFFFF" />
+                    <Grid ColumnSpacing="6" RowSpacing="6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <Button x:Name="PopFilterOriginal" Grid.Row="0" Grid.Column="0" Style="{StaticResource LumenOptionPillStyle}" AutomationProperties.Name="原色 HDR" Click="PopoverLumenFilter_Click" Tag="original" Content="原色 HDR" />
+                        <Button x:Name="PopFilterCinema" Grid.Row="0" Grid.Column="1" Style="{StaticResource LumenOptionPillStyle}" AutomationProperties.Name="胶片暖调" Click="PopoverLumenFilter_Click" Tag="cinema" Content="胶片暖调" />
+                        <Button x:Name="PopFilterVivid" Grid.Row="1" Grid.Column="0" Style="{StaticResource LumenOptionPillStyle}" AutomationProperties.Name="鲜明增强" Click="PopoverLumenFilter_Click" Tag="vivid" Content="鲜明增强" />
+                        <Button x:Name="PopFilterNoir" Grid.Row="1" Grid.Column="1" Style="{StaticResource LumenOptionPillStyle}" AutomationProperties.Name="黑白 Noir" Click="PopoverLumenFilter_Click" Tag="noir" Content="黑白 Noir" />
+                    </Grid>
+                </StackPanel>
+
+                <!-- §4.6.2 Aspect Ratio (Shortcut C): 16:9 原比例 / 2.39:1 宽银幕 -->
+                <StackPanel Spacing="6">
+                    <TextBlock Text="画面比例 (快捷键 C)" FontSize="11" Foreground="#99FFFFFF" />
+                    <Grid ColumnSpacing="6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="PopAspect169" Grid.Column="0" Style="{StaticResource LumenOptionPillStyle}" AutomationProperties.Name="16比9原比例" Click="PopoverLumenAspect_Click" Tag="16:9" Content="16:9 原比例" />
+                        <Button x:Name="PopAspect239" Grid.Column="1" Style="{StaticResource LumenOptionPillStyle}" AutomationProperties.Name="2.39比1宽银幕" Click="PopoverLumenAspect_Click" Tag="2.39:1" Content="2.39:1 宽银幕" />
+                    </Grid>
+                </StackPanel>
+
+                <!-- §4.1 & §4.6.2 Dynamic Ambient Glow Mode & 0-100% Intensity Slider -->
+                <StackPanel Spacing="6">
+                    <Border Height="1" Background="#1AFFFFFF" />
+                    <Grid>
+                        <TextBlock Text="实时环境光融合" FontSize="11" Foreground="#99FFFFFF" VerticalAlignment="Center" />
+                        <TextBlock x:Name="AmbientIntensityText" Text="78%" FontSize="11" FontFamily="Cascadia Mono, Consolas" Typography.NumeralAlignment="Tabular" Foreground="#FFFFFFFF" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                    </Grid>
+                    <Grid ColumnSpacing="5">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="AmbientSoftBtn" Grid.Column="0" Style="{StaticResource LumenOptionPillStyle}" AutomationProperties.Name="环境光柔和模式" Padding="6,5" FontSize="11.5" Click="AmbientModePill_Click" Tag="soft" Content="柔和" />
+                        <Button x:Name="AmbientVividBtn" Grid.Column="1" Style="{StaticResource LumenOptionPillStyle}" AutomationProperties.Name="环境光影院增强模式" Padding="6,5" FontSize="11.5" Click="AmbientModePill_Click" Tag="vivid" Content="影院增强" />
+                        <Button x:Name="AmbientOffBtn" Grid.Column="2" Style="{StaticResource LumenOptionPillStyle}" AutomationProperties.Name="关闭环境光" Padding="6,5" FontSize="11.5" Click="AmbientModePill_Click" Tag="off" Content="关闭" />
+                    </Grid>
+                    <Slider
+                        x:Name="AmbientIntensitySlider"
+                        AutomationProperties.Name="环境光扩散强度"
+                        Minimum="0"
+                        Maximum="100"
+                        Value="78"
+                        IsTabStop="True"
+                        ValueChanged="AmbientIntensitySlider_ValueChanged" />
+                </StackPanel>
+
+                <Button Style="{StaticResource LumenOptionPillStyle}" AutomationProperties.Name="高级着色器与解码设置" Click="VideoDrawerButton_Click" Content="GLSL 着色器与硬件解码高级选项 →" FontSize="11.5" />
+            </StackPanel>
+        </Border>
+
+        <!-- §4.6.3 Right Glass Slide-Over Drawer: 288px, Margin 14px, 320ms slide-in -->
+        <Border
+            x:Name="SideDrawer"
+            HorizontalAlignment="Right"
+            VerticalAlignment="Stretch"
+            Width="288"
+            Margin="0,14,14,14"
+            CornerRadius="16"
+            Background="{StaticResource DrawerAcrylicBrush}"
+            BorderBrush="{StaticResource GlassBorderBrush}"
+            BorderThickness="1"
+            Visibility="Collapsed"
+            PointerEntered="Osc_PointerEntered"
+            PointerExited="Osc_PointerExited">
+            <Grid Padding="15">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <!-- LUMEN Drawer Header -->
+                <Grid Grid.Row="0" Margin="0,0,0,10">
+                    <StackPanel Spacing="2">
+                        <TextBlock x:Name="DrawerHeaderTitle" Text="章节与队列" FontSize="14" FontWeight="SemiBold" Foreground="#FCFFFFFF" />
+                        <TextBlock x:Name="DrawerHeaderSub" Text="点击章节或剧集无缝跳转" FontSize="11" Foreground="#8CFFFFFF" />
+                    </StackPanel>
+                    <Button
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Top"
+                        Style="{StaticResource OscIconButtonStyle}"
+                        AutomationProperties.Name="关闭侧边抽屉"
+                        Click="CloseDrawerButton_Click"
+                        MinWidth="28"
+                        MinHeight="28"
+                        Padding="4">
+                        <FontIcon Glyph="&#xE711;" FontSize="11.5" />
+                    </Button>
+                </Grid>
+
+                <!-- Compact View Switcher (章节队列 | 音轨字幕 | 高级画质) -->
+                <Grid Grid.Row="1" ColumnSpacing="4" Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="TabPlaylistBtn" Grid.Column="0" Content="章节队列" Click="TabPlaylistBtn_Click" CornerRadius="8" Padding="6,5" FontSize="11.5" HorizontalAlignment="Stretch" />
+                    <Button x:Name="TabTracksBtn" Grid.Column="1" Content="双语字幕" Click="TabTracksBtn_Click" CornerRadius="8" Padding="6,5" FontSize="11.5" HorizontalAlignment="Stretch" />
+                    <Button x:Name="TabVideoBtn" Grid.Column="2" Content="高级画质" Click="TabVideoBtn_Click" CornerRadius="8" Padding="6,5" FontSize="11.5" HorizontalAlignment="Stretch" />
+                </Grid>
+
+                <!-- Primary Tab: Chapters & Up Next Queue (§4.6.3) -->
+                <Grid x:Name="PlaylistPanel" Grid.Row="2" RowSpacing="10">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Chapters List (with visual thumbnail card + time badge + active highlight) -->
+                    <StackPanel x:Name="DrawerChaptersSection" Grid.Row="0" Spacing="6" Visibility="Collapsed">
+                        <TextBlock Text="场景章节 · CHAPTERS" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
+                        <ScrollViewer MaxHeight="210" VerticalScrollBarVisibility="Auto">
+                            <StackPanel x:Name="DrawerChaptersList" Spacing="6" />
+                        </ScrollViewer>
+                        <Border Height="1" Background="#1AFFFFFF" Margin="0,4,0,2" />
+                    </StackPanel>
+
+                    <TextBlock
+                        x:Name="PlaylistSummaryText"
+                        Grid.Row="1"
+                        Text="播放队列 · QUEUE"
+                        FontSize="10.5"
+                        FontWeight="SemiBold"
+                        Foreground="{StaticResource SubtleTextBrush}" />
+
+                    <ListView
+                        x:Name="PlaylistListView"
+                        Grid.Row="2"
+                        SelectionMode="Single"
+                        ItemClick="PlaylistListView_ItemClick"
+                        IsItemClickEnabled="True">
+                        <ListView.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock
+                                    Text="{Binding DisplayName}"
+                                    FontSize="12"
+                                    TextTrimming="CharacterEllipsis"
+                                    Padding="4,6" />
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+
+                    <!-- Up Next Pinned Preview Card (§4.6.3) -->
+                    <Border
+                        x:Name="UpNextCard"
+                        Grid.Row="3"
+                        Padding="10"
+                        CornerRadius="12"
+                        Background="#14FFFFFF"
+                        BorderBrush="#1CFFFFFF"
+                        BorderThickness="1"
+                        Visibility="Collapsed"
+                        Tapped="UpNextCard_Tapped">
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.Column="0" Width="44" Height="30" CornerRadius="6">
+                                <Border.Background>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                        <GradientStop Color="#6366F1" Offset="0" />
+                                        <GradientStop Color="#EC4899" Offset="0.55" />
+                                        <GradientStop Color="#F59E0B" Offset="1" />
+                                    </LinearGradientBrush>
+                                </Border.Background>
+                                <FontIcon Glyph="&#xE768;" FontSize="11" Foreground="#FFFFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                <TextBlock Text="接下来播放 · Up Next" FontSize="10" Foreground="#88FFFFFF" />
+                                <TextBlock x:Name="UpNextTitleText" Text="" FontSize="12" FontWeight="Medium" Foreground="#F4FFFFFF" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <Grid Grid.Row="4" ColumnSpacing="6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Button Grid.Column="0" Style="{StaticResource LumenOptionPillStyle}" AutomationProperties.Name="添加视频到队列" Click="AddToPlaylistButton_Click" Content="+ 添加视频" />
+                        <Button Grid.Column="1" Style="{StaticResource LumenOptionPillStyle}" AutomationProperties.Name="清空队列" Content="清空" Click="ClearPlaylistButton_Click" Padding="12,6" />
+                    </Grid>
+                </Grid>
+
+                <!-- Secondary Tab: Advanced Dual Subtitles & Tracks -->
+                <ScrollViewer x:Name="TracksPanel" Grid.Row="2" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                    <StackPanel Spacing="14">
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="音轨选择" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
+                            <ComboBox x:Name="AudioTrackCombo" HorizontalAlignment="Stretch" DisplayMemberPath="DisplayName" SelectionChanged="AudioTrackCombo_SelectionChanged" />
+                        </StackPanel>
+
+                        <StackPanel Spacing="7">
+                            <TextBlock Text="主字幕轨道" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
+                            <ComboBox x:Name="SubtitleTrackCombo" HorizontalAlignment="Stretch" DisplayMemberPath="DisplayName" SelectionChanged="SubtitleTrackCombo_SelectionChanged" />
+                            <Grid ColumnSpacing="6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Button Grid.Column="0" Style="{StaticResource LumenOptionPillStyle}" Click="LoadSubtitleButton_Click" Content="+ 外挂字幕" />
+                                <Button Grid.Column="1" Style="{StaticResource LumenOptionPillStyle}" Content="-0.1s" Click="SubDelayMinus_Click" Padding="8,6" />
+                                <Button Grid.Column="2" Style="{StaticResource LumenOptionPillStyle}" Content="+0.1s" Click="SubDelayPlus_Click" Padding="8,6" />
+                            </Grid>
+
+                            <TextBlock Text="次字幕轨道 (双语同显)" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" Margin="0,4,0,0" />
+                            <ComboBox x:Name="SecondarySubtitleCombo" HorizontalAlignment="Stretch" DisplayMemberPath="DisplayName" SelectionChanged="SecondarySubtitleCombo_SelectionChanged" />
+
+                            <Grid ColumnSpacing="8" Margin="0,4,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="48" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="字号" FontSize="11.5" Foreground="#BBFFFFFF" VerticalAlignment="Center" />
+                                <Slider x:Name="SubSizeSlider" Grid.Column="1" Minimum="24" Maximum="72" Value="44" IsTabStop="False" ValueChanged="SubStyleSlider_ValueChanged" />
+                            </Grid>
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="48" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="底距" FontSize="11.5" Foreground="#BBFFFFFF" VerticalAlignment="Center" />
+                                <Slider x:Name="SubMarginSlider" Grid.Column="1" Minimum="8" Maximum="120" Value="24" IsTabStop="False" ValueChanged="SubStyleSlider_ValueChanged" />
+                            </Grid>
+                            <ComboBox x:Name="SubColorCombo" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="SubColorCombo_SelectionChanged">
+                                <ComboBoxItem Content="字幕颜色：纯白" Tag="#FFFFFFFF" />
+                                <ComboBoxItem Content="字幕颜色：影院黄" Tag="#FFFFE066" />
+                                <ComboBoxItem Content="字幕颜色：冰蓝" Tag="#FF7DD3FC" />
+                            </ComboBox>
+
+                            <Button x:Name="RunSubtitlePluginBtn" Style="{StaticResource LumenOptionPillStyle}" Click="RunSubtitlePluginButton_Click" Content="AI 生成外挂字幕 (CLI)" />
+                        </StackPanel>
+
+                        <Border Padding="10" CornerRadius="10" Background="#14FFFFFF">
+                            <TextBlock x:Name="EngineInfoText" Text="libmpv · Hardware Decode (auto-copy)" FontSize="11" Foreground="#CCFFFFFF" TextWrapping="Wrap" />
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- Tertiary Tab: Advanced Video Shaders, Decode & Color EQ -->
+                <ScrollViewer x:Name="VideoPanel" Grid.Row="2" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                    <StackPanel Spacing="12">
+                        <StackPanel Spacing="5">
+                            <TextBlock Text="硬件 / 软件解码" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
+                            <ComboBox x:Name="DecodeModeCombo" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="DecodeModeCombo_SelectionChanged">
+                                <ComboBoxItem Content="自动 (GPU + 软解回退)" Tag="auto" />
+                                <ComboBoxItem Content="强制 GPU 硬解 (D3D11VA)" Tag="hw" />
+                                <ComboBoxItem Content="强制 CPU 软解" Tag="sw" />
+                            </ComboBox>
+                        </StackPanel>
+
+                        <StackPanel Spacing="5">
+                            <TextBlock Text="GLSL 着色器增强" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
+                            <ComboBox x:Name="ShaderCombo" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="ShaderCombo_SelectionChanged">
+                                <ComboBoxItem Content="关闭 (原画)" Tag="none" />
+                                <ComboBoxItem Content="Anime Crisp LineArt" Tag="anime-lineart" />
+                                <ComboBoxItem Content="Cinema Adaptive Sharpen (CAS)" Tag="cinema-cas" />
+                                <ComboBoxItem Content="HDR Micro-Contrast Clarity" Tag="clarity-boost" />
+                            </ComboBox>
+                        </StackPanel>
+
+                        <StackPanel Spacing="5">
+                            <TextBlock Text="画质与色彩预设" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
+                            <ComboBox x:Name="PresetCombo" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="PresetCombo_SelectionChanged">
+                                <ComboBoxItem Content="均衡默认" Tag="balanced" />
+                                <ComboBoxItem Content="原色 HDR (BT.2390)" Tag="original" />
+                                <ComboBoxItem Content="胶片暖调" Tag="cinema" />
+                                <ComboBoxItem Content="鲜明增强" Tag="vivid" />
+                                <ComboBoxItem Content="黑白 Noir" Tag="noir" />
+                            </ComboBox>
+                        </StackPanel>
+
+                        <StackPanel Spacing="5">
+                            <TextBlock Text="画幅与旋转" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
+                            <Grid ColumnSpacing="6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <ComboBox x:Name="AspectCombo" Grid.Column="0" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="AspectCombo_SelectionChanged">
+                                    <ComboBoxItem Content="原比例" Tag="auto" />
+                                    <ComboBoxItem Content="16:9" Tag="16:9" />
+                                    <ComboBoxItem Content="4:3" Tag="4:3" />
+                                    <ComboBoxItem Content="2.35:1 宽银幕" Tag="2.35:1" />
+                                    <ComboBoxItem Content="铺满拉伸" Tag="stretch" />
+                                </ComboBox>
+                                <Button Grid.Column="1" Style="{StaticResource LumenOptionPillStyle}" Click="RotateButton_Click" Padding="10,6">
+                                    <TextBlock x:Name="RotateText" Text="0°" FontSize="11.5" />
+                                </Button>
+                            </Grid>
+                        </StackPanel>
+
+                        <StackPanel Spacing="5">
+                            <TextBlock Text="色彩均衡微调" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
+                            <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="52" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions><TextBlock Text="亮度" FontSize="11.5" Foreground="#CCFFFFFF" VerticalAlignment="Center" /><Slider x:Name="BrightnessSlider" Grid.Column="1" Minimum="-50" Maximum="50" Value="0" ValueChanged="EqSlider_ValueChanged" Tag="brightness" /></Grid>
+                            <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="52" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions><TextBlock Text="对比" FontSize="11.5" Foreground="#CCFFFFFF" VerticalAlignment="Center" /><Slider x:Name="ContrastSlider" Grid.Column="1" Minimum="-50" Maximum="50" Value="0" ValueChanged="EqSlider_ValueChanged" Tag="contrast" /></Grid>
+                            <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="52" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions><TextBlock Text="饱和" FontSize="11.5" Foreground="#CCFFFFFF" VerticalAlignment="Center" /><Slider x:Name="SaturationSlider" Grid.Column="1" Minimum="-50" Maximum="50" Value="0" ValueChanged="EqSlider_ValueChanged" Tag="saturation" /></Grid>
+                            <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="52" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions><TextBlock Text="伽马" FontSize="11.5" Foreground="#CCFFFFFF" VerticalAlignment="Center" /><Slider x:Name="GammaSlider" Grid.Column="1" Minimum="-50" Maximum="50" Value="0" ValueChanged="EqSlider_ValueChanged" Tag="gamma" /></Grid>
+                            <Button Style="{StaticResource LumenOptionPillStyle}" Click="ResetVideoButton_Click" Content="重置色彩与画面参数" />
+                        </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
+            </Grid>
+        </Border>
+
+        <!-- Buffering indicator -->
+        <Border
+            x:Name="BufferingBadge"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center"
+            Padding="18,12"
+            CornerRadius="14"
+            Background="{StaticResource OscAcrylicBrush}"
+            BorderBrush="{StaticResource GlassBorderBrush}"
+            BorderThickness="1"
+            Visibility="Collapsed"
+            IsHitTestVisible="False">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+                <ProgressRing IsActive="True" Width="18" Height="18" Foreground="#FFFFFFFF" />
+                <TextBlock Text="正在缓冲..." VerticalAlignment="Center" FontSize="13" Foreground="#F0FFFFFF" />
+            </StackPanel>
+        </Border>
+
+        <!-- =================================================================== -->
+        <!-- L10: §4.7 Center Transient Operation Feedback HUD (720ms auto-fade) -->
+        <!-- =================================================================== -->
+        <Border
+            x:Name="OsdFeedbackPill"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center"
+            Padding="20,13"
+            CornerRadius="16"
+            Background="{StaticResource OscAcrylicBrush}"
+            BorderBrush="{StaticResource GlassBorderBrush}"
+            BorderThickness="1"
+            Opacity="0"
+            IsHitTestVisible="False">
+            <StackPanel Orientation="Horizontal" Spacing="10">
+                <FontIcon x:Name="OsdIcon" Glyph="&#xE767;" FontSize="16" Foreground="#FFFFFFFF" />
+                <TextBlock x:Name="OsdText" Text="" FontSize="13.5" FontWeight="Medium" Foreground="#FCFFFFFF" />
+            </StackPanel>
+        </Border>
+
+        <!-- =================================================================== -->
+        <!-- L11: §3.2 Local Video Drag & Drop Fullscreen Frosted Overlay        -->
+        <!-- =================================================================== -->
+        <Border
+            x:Name="DragDropOverlay"
+            Margin="12"
+            CornerRadius="16"
+            Background="#CC050609"
+            BorderBrush="#66FFFFFF"
+            BorderThickness="2"
+            Visibility="Collapsed"
+            IsHitTestVisible="False">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10">
+                <Border Width="56" Height="56" CornerRadius="16" Background="#1AFFFFFF" HorizontalAlignment="Center">
+                    <FontIcon Glyph="&#xE898;" FontSize="24" Foreground="#FFFFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <TextBlock Text="松开鼠标，立即在 FluentMPV 中播放" FontSize="16" FontWeight="SemiBold" Foreground="#FCFFFFFF" HorizontalAlignment="Center" />
+                <TextBlock Text="实时环境光将自动采集本地视频的画面色彩" FontSize="12" Foreground="#A6FFFFFF" HorizontalAlignment="Center" />
+            </StackPanel>
+        </Border>
+
+        <!-- Hidden Developer Debug Console HUD (Ctrl+Shift+D) -->
         <Border
             x:Name="DebugDiagnosticsOverlay"
             HorizontalAlignment="Left"
@@ -482,721 +1505,25 @@
                         </Border>
                         <TextBlock x:Name="DebugSummaryText" Text="Crash Black-Box Active · Errors: 0" FontSize="11" FontWeight="SemiBold" Foreground="#E8FFFFFF" VerticalAlignment="Center" />
                     </StackPanel>
-                    <Button
-                        HorizontalAlignment="Right"
-                        Click="CloseDebugOverlay_Click"
-                        Background="Transparent"
-                        BorderThickness="0"
-                        Padding="4"
-                        MinWidth="22"
-                        MinHeight="22"
-                        CornerRadius="6"
-                        ToolTipService.ToolTip="Hide Debug Mode (Ctrl+Shift+D)">
+                    <Button HorizontalAlignment="Right" Click="CloseDebugOverlay_Click" Background="Transparent" BorderThickness="0" Padding="4" MinWidth="22" MinHeight="22">
                         <FontIcon Glyph="&#xE711;" FontSize="10" Foreground="#AAFFFFFF" />
                     </Button>
                 </Grid>
-
-                <Border
-                    Padding="10,8"
-                    CornerRadius="8"
-                    Background="#99000000"
-                    BorderBrush="#1AFFFFFF"
-                    BorderThickness="1"
-                    Height="168">
+                <Border Padding="10,8" CornerRadius="8" Background="#99000000" BorderBrush="#1AFFFFFF" BorderThickness="1" Height="168">
                     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
-                        <TextBlock
-                            x:Name="DebugLogText"
-                            Text="Waiting for diagnostic breadcrumbs..."
-                            FontSize="10.5"
-                            FontFamily="Cascadia Mono, Consolas"
-                            Foreground="#D0E2F2FF"
-                            IsTextSelectionEnabled="True"
-                            TextWrapping="NoWrap" />
+                        <TextBlock x:Name="DebugLogText" Text="Waiting for diagnostic breadcrumbs..." FontSize="10.5" FontFamily="Cascadia Mono, Consolas" Foreground="#D0E2F2FF" IsTextSelectionEnabled="True" TextWrapping="NoWrap" />
                     </ScrollViewer>
                 </Border>
-
                 <Grid ColumnSpacing="8">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <Button Grid.Column="0" HorizontalAlignment="Stretch" Click="ExportDebugBundle_Click" Style="{StaticResource AccentButtonStyle}" CornerRadius="8" Padding="10,6">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <FontIcon Glyph="&#xE74E;" FontSize="12" />
-                            <TextBlock Text="Export Debug ZIP" FontSize="11.5" FontWeight="SemiBold" />
-                        </StackPanel>
-                    </Button>
-                    <Button Grid.Column="1" HorizontalAlignment="Stretch" Click="OpenDiagnosticsFolder_Click" CornerRadius="8" Padding="10,6">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <FontIcon Glyph="&#xE838;" FontSize="12" />
-                            <TextBlock Text="Open Logs Folder" FontSize="11.5" />
-                        </StackPanel>
-                    </Button>
-                    <Button Grid.Column="2" Content="Clear" Click="ClearDebugBuffer_Click" CornerRadius="8" Padding="10,6" FontSize="11.5" />
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <Button Grid.Column="0" Style="{StaticResource LumenOptionPillStyle}" Click="ExportDebugBundle_Click" Content="Export Debug ZIP" />
+                    <Button Grid.Column="1" Style="{StaticResource LumenOptionPillStyle}" Click="OpenDiagnosticsFolder_Click" Content="Open Logs Folder" />
+                    <Button Grid.Column="2" Style="{StaticResource LumenOptionPillStyle}" Content="Clear" Click="ClearDebugBuffer_Click" Padding="10,6" />
                 </Grid>
             </StackPanel>
         </Border>
 
-        <!-- Layer 5: Floating Top Titlebar Chrome (auto-fades during playback) -->
-        <Grid
-            x:Name="TopChrome"
-            VerticalAlignment="Top"
-            Height="52"
-            Opacity="1">
-            <Grid.OpacityTransition>
-                <ScalarTransition Duration="0:0:0.22" />
-            </Grid.OpacityTransition>
-            <Grid.Background>
-                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                    <GradientStop Color="#C408080C" Offset="0" />
-                    <GradientStop Color="#6608080C" Offset="0.6" />
-                    <GradientStop Color="#0008080C" Offset="1" />
-                </LinearGradientBrush>
-            </Grid.Background>
-
-            <!-- Draggable title bar region -->
-            <Grid x:Name="AppTitleBar" VerticalAlignment="Top" Height="42" Padding="16,0,148,0">
-                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                    <FontIcon Glyph="&#xE714;" FontSize="14" Foreground="#B8FFFFFF" />
-                    <TextBlock
-                        x:Name="TitleText"
-                        Text="FluentMPV"
-                        FontSize="13"
-                        FontWeight="Medium"
-                        Foreground="#E6FFFFFF"
-                        TextTrimming="CharacterEllipsis"
-                        MaxWidth="520"
-                        VerticalAlignment="Center" />
-                    <Border
-                        x:Name="ResolutionBadge"
-                        Visibility="Collapsed"
-                        Padding="6,2"
-                        CornerRadius="5"
-                        Background="#22FFFFFF"
-                        BorderBrush="#22FFFFFF"
-                        BorderThickness="1"
-                        VerticalAlignment="Center">
-                        <TextBlock
-                            x:Name="ResolutionText"
-                            Text=""
-                            FontSize="10.5"
-                            FontWeight="SemiBold"
-                            Foreground="#D8FFFFFF" />
-                    </Border>
-                </StackPanel>
-            </Grid>
-        </Grid>
-
-        <!-- Layer 6: IINA-style Floating Glass Control Bar (OSC) -->
-        <Border
-            x:Name="FloatingOsc"
-            VerticalAlignment="Bottom"
-            HorizontalAlignment="Stretch"
-            Margin="24,0,24,22"
-            MaxWidth="660"
-            Padding="18,10,18,12"
-            CornerRadius="16"
-            Background="{StaticResource OscAcrylicBrush}"
-            BorderBrush="{StaticResource GlassBorderBrush}"
-            BorderThickness="1"
-            Opacity="0"
-            IsHitTestVisible="False"
-            PointerEntered="Osc_PointerEntered"
-            PointerExited="Osc_PointerExited">
-            <Border.OpacityTransition>
-                <ScalarTransition Duration="0:0:0.22" />
-            </Border.OpacityTransition>
-
-            <Grid RowSpacing="8">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
-
-                <!-- Row 0: Timeline / Seekbar -->
-                <Grid Grid.Row="0" ColumnSpacing="10">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-
-                    <TextBlock
-                        x:Name="CurrentTimeText"
-                        Grid.Column="0"
-                        Text="00:00"
-                        FontSize="11.5"
-                        FontFamily="Cascadia Mono, Consolas, Segoe UI"
-                        Foreground="{StaticResource SubtleTextBrush}"
-                        VerticalAlignment="Center"
-                        MinWidth="46" />
-
-                    <Slider
-                        x:Name="SeekSlider"
-                        Grid.Column="1"
-                        Minimum="0"
-                        Maximum="100"
-                        Value="0"
-                        StepFrequency="0.1"
-                        IsTabStop="False"
-                        IsThumbToolTipEnabled="False"
-                        VerticalAlignment="Center"
-                        PointerEntered="SeekSlider_PointerEntered"
-                        PointerMoved="SeekSlider_PointerMoved"
-                        PointerExited="SeekSlider_PointerExited"
-                        PointerCaptureLost="SeekSlider_PointerCaptureLost"
-                        ValueChanged="SeekSlider_ValueChanged" />
-
-                    <TextBlock
-                        x:Name="DurationText"
-                        Grid.Column="2"
-                        Text="00:00"
-                        FontSize="11.5"
-                        FontFamily="Cascadia Mono, Consolas, Segoe UI"
-                        Foreground="{StaticResource SubtleTextBrush}"
-                        VerticalAlignment="Center"
-                        TextAlignment="Right"
-                        MinWidth="46" />
-                </Grid>
-
-                <!-- Row 1: Transport Controls -->
-                <Grid Grid.Row="1">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-
-                    <!-- Left: Open & Volume -->
-                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                        <Button
-                            Style="{StaticResource OscIconButtonStyle}"
-                            Click="OpenFileButton_Click"
-                            ToolTipService.ToolTip="Open File (Ctrl+O)">
-                            <FontIcon Glyph="&#xE8E5;" FontSize="14" />
-                        </Button>
-
-                        <Button
-                            x:Name="MuteButton"
-                            Style="{StaticResource OscIconButtonStyle}"
-                            Click="MuteButton_Click"
-                            ToolTipService.ToolTip="Mute (M)">
-                            <FontIcon x:Name="VolumeIcon" Glyph="&#xE767;" FontSize="14" />
-                        </Button>
-
-                        <Slider
-                            x:Name="VolumeSlider"
-                            Width="86"
-                            Minimum="0"
-                            Maximum="150"
-                            Value="100"
-                            IsTabStop="False"
-                            VerticalAlignment="Center"
-                            ValueChanged="VolumeSlider_ValueChanged"
-                            ToolTipService.ToolTip="Volume (Up/Down or Wheel)" />
-                    </StackPanel>
-
-                    <!-- Center: Playback Transport -->
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                        <Button
-                            Style="{StaticResource OscIconButtonStyle}"
-                            Click="PrevItemButton_Click"
-                            ToolTipService.ToolTip="Previous in Playlist">
-                            <FontIcon Glyph="&#xE892;" FontSize="14" />
-                        </Button>
-
-                        <Button
-                            Style="{StaticResource OscIconButtonStyle}"
-                            Click="SeekBackButton_Click"
-                            ToolTipService.ToolTip="Rewind 10s">
-                            <FontIcon Glyph="&#xED3C;" FontSize="15" />
-                        </Button>
-
-                        <Button
-                            x:Name="PlayPauseButton"
-                            Style="{StaticResource PrimaryPlayButtonStyle}"
-                            Click="PlayPauseButton_Click"
-                            ToolTipService.ToolTip="Play / Pause (Space)">
-                            <FontIcon x:Name="PlayPauseIcon" Glyph="&#xE768;" FontSize="16" />
-                        </Button>
-
-                        <Button
-                            Style="{StaticResource OscIconButtonStyle}"
-                            Click="SeekForwardButton_Click"
-                            ToolTipService.ToolTip="Forward 30s">
-                            <FontIcon Glyph="&#xED3D;" FontSize="15" />
-                        </Button>
-
-                        <Button
-                            Style="{StaticResource OscIconButtonStyle}"
-                            Click="NextItemButton_Click"
-                            ToolTipService.ToolTip="Next in Playlist">
-                            <FontIcon Glyph="&#xE893;" FontSize="14" />
-                        </Button>
-                    </StackPanel>
-
-                    <!-- Right: Speed, Tracks, Playlist, Pin, Fullscreen -->
-                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" HorizontalAlignment="Right" VerticalAlignment="Center">
-                        <Button
-                            x:Name="SpeedButton"
-                            Style="{StaticResource OscIconButtonStyle}"
-                            Padding="8,5"
-                            ToolTipService.ToolTip="Playback Speed ([ / ])">
-                            <TextBlock x:Name="SpeedLabel" Text="1.0x" FontSize="12" FontWeight="SemiBold" />
-                            <Button.Flyout>
-                                <MenuFlyout Placement="Top">
-                                    <MenuFlyoutItem Text="0.5x" Click="SpeedMenu_Click" Tag="0.5" />
-                                    <MenuFlyoutItem Text="0.75x" Click="SpeedMenu_Click" Tag="0.75" />
-                                    <MenuFlyoutItem Text="1.0x (Normal)" Click="SpeedMenu_Click" Tag="1.0" />
-                                    <MenuFlyoutItem Text="1.25x" Click="SpeedMenu_Click" Tag="1.25" />
-                                    <MenuFlyoutItem Text="1.5x" Click="SpeedMenu_Click" Tag="1.5" />
-                                    <MenuFlyoutItem Text="2.0x" Click="SpeedMenu_Click" Tag="2.0" />
-                                    <MenuFlyoutItem Text="3.0x" Click="SpeedMenu_Click" Tag="3.0" />
-                                </MenuFlyout>
-                            </Button.Flyout>
-                        </Button>
-
-                        <Button
-                            Style="{StaticResource OscIconButtonStyle}"
-                            Click="TracksDrawerButton_Click"
-                            ToolTipService.ToolTip="Audio &amp; Subtitles">
-                            <FontIcon Glyph="&#xED1E;" FontSize="14" />
-                        </Button>
-
-                        <Button
-                            Style="{StaticResource OscIconButtonStyle}"
-                            Click="PlaylistDrawerButton_Click"
-                            ToolTipService.ToolTip="Playlist">
-                            <FontIcon Glyph="&#xE90B;" FontSize="14" />
-                        </Button>
-
-                        <Button
-                            x:Name="PipButton"
-                            Style="{StaticResource OscIconButtonStyle}"
-                            Click="PipButton_Click"
-                            ToolTipService.ToolTip="Picture-in-Picture Mini Player (P)">
-                            <FontIcon x:Name="PipIcon" Glyph="&#xE8A7;" FontSize="14" />
-                        </Button>
-
-                        <Button
-                            x:Name="PinButton"
-                            Style="{StaticResource OscIconButtonStyle}"
-                            Click="PinButton_Click"
-                            ToolTipService.ToolTip="Always on Top">
-                            <FontIcon x:Name="PinIcon" Glyph="&#xE718;" FontSize="14" />
-                        </Button>
-
-                        <Button
-                            Style="{StaticResource OscIconButtonStyle}"
-                            Click="SettingsButton_Click"
-                            ToolTipService.ToolTip="Settings (Ctrl+,)">
-                            <FontIcon Glyph="&#xE713;" FontSize="14" />
-                        </Button>
-
-                        <Button
-                            x:Name="FullscreenButton"
-                            Style="{StaticResource OscIconButtonStyle}"
-                            Click="FullscreenButton_Click"
-                            ToolTipService.ToolTip="Fullscreen (F)">
-                            <FontIcon x:Name="FullscreenIcon" Glyph="&#xE740;" FontSize="14" />
-                        </Button>
-                    </StackPanel>
-                </Grid>
-            </Grid>
-        </Border>
-
-        <!-- Layer 6b: IINA / YouTube-style Floating Hover Seekbar Thumbnail Preview Card -->
-        <Border
-            x:Name="SeekPreviewCard"
-            HorizontalAlignment="Left"
-            VerticalAlignment="Bottom"
-            Margin="0,0,0,122"
-            Padding="5"
-            CornerRadius="10"
-            Background="#EE0B0D14"
-            BorderBrush="#38FFFFFF"
-            BorderThickness="1"
-            Visibility="Collapsed"
-            IsHitTestVisible="False">
-            <Border.RenderTransform>
-                <TranslateTransform x:Name="SeekPreviewTranslate" X="0" />
-            </Border.RenderTransform>
-            <StackPanel Spacing="4">
-                <Border
-                    x:Name="SeekPreviewImageHost"
-                    Width="224"
-                    Height="126"
-                    CornerRadius="7"
-                    Background="#FF06070A"
-                    Visibility="Collapsed">
-                    <Image x:Name="SeekPreviewImage" Stretch="UniformToFill" Width="224" Height="126" />
-                </Border>
-                <TextBlock
-                    x:Name="SeekPreviewTimeText"
-                    Text="00:00"
-                    FontSize="11.5"
-                    FontWeight="SemiBold"
-                    FontFamily="Cascadia Mono, Consolas"
-                    Foreground="#F4FFFFFF"
-                    HorizontalAlignment="Center"
-                    Margin="6,1" />
-            </StackPanel>
-        </Border>
-
-        <!-- Layer 7: IINA-style Glass Side Drawer (Tracks / Playlist) -->
-        <Border
-            x:Name="SideDrawer"
-            HorizontalAlignment="Right"
-            VerticalAlignment="Stretch"
-            Width="320"
-            Margin="0,48,14,14"
-            CornerRadius="16"
-            Background="{StaticResource DrawerAcrylicBrush}"
-            BorderBrush="{StaticResource GlassBorderBrush}"
-            BorderThickness="1"
-            Visibility="Collapsed"
-            PointerEntered="Osc_PointerEntered"
-            PointerExited="Osc_PointerExited">
-            <Grid Padding="16">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                </Grid.RowDefinitions>
-
-                <!-- Drawer Header Tabs -->
-                <Grid Grid.Row="0" Margin="0,0,0,14">
-                    <StackPanel Orientation="Horizontal" Spacing="4">
-                        <Button
-                            x:Name="TabTracksBtn"
-                            Content="Tracks"
-                            Click="TabTracksBtn_Click"
-                            CornerRadius="8"
-                            Padding="10,6"
-                            FontSize="12"
-                            FontWeight="SemiBold" />
-                        <Button
-                            x:Name="TabVideoBtn"
-                            Content="Video"
-                            Click="TabVideoBtn_Click"
-                            CornerRadius="8"
-                            Padding="10,6"
-                            FontSize="12"
-                            FontWeight="SemiBold" />
-                        <Button
-                            x:Name="TabPlaylistBtn"
-                            Content="Playlist"
-                            Click="TabPlaylistBtn_Click"
-                            CornerRadius="8"
-                            Padding="10,6"
-                            FontSize="12"
-                            FontWeight="SemiBold" />
-                    </StackPanel>
-
-                    <Button
-                        HorizontalAlignment="Right"
-                        Style="{StaticResource OscIconButtonStyle}"
-                        Click="CloseDrawerButton_Click"
-                        MinWidth="28"
-                        MinHeight="28"
-                        Padding="4">
-                        <FontIcon Glyph="&#xE711;" FontSize="12" />
-                    </Button>
-                </Grid>
-
-                <!-- Tab 1: Audio, Subtitle, Speed & Screenshot -->
-                <ScrollViewer x:Name="TracksPanel" Grid.Row="1" VerticalScrollBarVisibility="Auto">
-                    <StackPanel Spacing="16">
-                        <!-- Audio Tracks -->
-                        <StackPanel Spacing="6">
-                            <TextBlock Text="AUDIO TRACK" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
-                            <ComboBox
-                                x:Name="AudioTrackCombo"
-                                HorizontalAlignment="Stretch"
-                                DisplayMemberPath="DisplayName"
-                                SelectionChanged="AudioTrackCombo_SelectionChanged" />
-                        </StackPanel>
-
-                        <!-- Subtitle Tracks -->
-                        <StackPanel Spacing="8">
-                            <TextBlock Text="SUBTITLES" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
-                            <ComboBox
-                                x:Name="SubtitleTrackCombo"
-                                HorizontalAlignment="Stretch"
-                                DisplayMemberPath="DisplayName"
-                                SelectionChanged="SubtitleTrackCombo_SelectionChanged" />
-
-                            <Grid ColumnSpacing="8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <Button
-                                    Grid.Column="0"
-                                    HorizontalAlignment="Stretch"
-                                    Click="LoadSubtitleButton_Click"
-                                    CornerRadius="8">
-                                    <StackPanel Orientation="Horizontal" Spacing="6">
-                                        <FontIcon Glyph="&#xE710;" FontSize="12" />
-                                        <TextBlock Text="Load Subtitle" FontSize="12" />
-                                    </StackPanel>
-                                </Button>
-                                <Button Grid.Column="1" Content="-0.1s" Click="SubDelayMinus_Click" CornerRadius="8" FontSize="11.5" ToolTipService.ToolTip="Subtitle Delay -0.1s" />
-                                <Button Grid.Column="2" Content="+0.1s" Click="SubDelayPlus_Click" CornerRadius="8" FontSize="11.5" ToolTipService.ToolTip="Subtitle Delay +0.1s" />
-                            </Grid>
-
-                            <TextBlock Text="SECONDARY SUBTITLE (DUAL)" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" Margin="0,6,0,0" />
-                            <ComboBox
-                                x:Name="SecondarySubtitleCombo"
-                                HorizontalAlignment="Stretch"
-                                DisplayMemberPath="DisplayName"
-                                SelectionChanged="SecondarySubtitleCombo_SelectionChanged" />
-
-                            <Grid ColumnSpacing="8" Margin="0,4,0,0">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="52" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0" Text="Size" FontSize="11.5" Foreground="#BBFFFFFF" VerticalAlignment="Center" />
-                                <Slider x:Name="SubSizeSlider" Grid.Column="1" Minimum="24" Maximum="72" Value="44" IsTabStop="False" ValueChanged="SubStyleSlider_ValueChanged" />
-                            </Grid>
-                            <Grid ColumnSpacing="8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="52" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0" Text="Pos Y" FontSize="11.5" Foreground="#BBFFFFFF" VerticalAlignment="Center" />
-                                <Slider x:Name="SubMarginSlider" Grid.Column="1" Minimum="8" Maximum="120" Value="36" IsTabStop="False" ValueChanged="SubStyleSlider_ValueChanged" />
-                            </Grid>
-                            <ComboBox
-                                x:Name="SubColorCombo"
-                                HorizontalAlignment="Stretch"
-                                SelectedIndex="0"
-                                SelectionChanged="SubColorCombo_SelectionChanged">
-                                <ComboBoxItem Content="Subtitle Color: Pure White" Tag="#FFFFFFFF" />
-                                <ComboBoxItem Content="Subtitle Color: Cinema Yellow" Tag="#FFFFE066" />
-                                <ComboBoxItem Content="Subtitle Color: Ice Cyan" Tag="#FF7DD3FC" />
-                            </ComboBox>
-
-                            <Button x:Name="RunSubtitlePluginBtn" HorizontalAlignment="Stretch" Click="RunSubtitlePluginButton_Click" CornerRadius="8" Margin="0,2,0,0">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <FontIcon Glyph="&#xE945;" FontSize="12" />
-                                    <TextBlock Text="Generate Subtitle (Plugin)" FontSize="12" />
-                                </StackPanel>
-                            </Button>
-                        </StackPanel>
-
-                        <!-- Quick Actions -->
-                        <StackPanel Spacing="8">
-                            <TextBlock Text="QUICK ACTIONS" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
-                            <Grid ColumnSpacing="8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <Button Grid.Column="0" HorizontalAlignment="Stretch" Click="ScreenshotButton_Click" CornerRadius="8">
-                                    <StackPanel Orientation="Horizontal" Spacing="6">
-                                        <FontIcon Glyph="&#xE722;" FontSize="13" />
-                                        <TextBlock Text="Screenshot" FontSize="12" />
-                                    </StackPanel>
-                                </Button>
-                                <Button Grid.Column="1" HorizontalAlignment="Stretch" Click="OpenUrlButton_Click" CornerRadius="8">
-                                    <StackPanel Orientation="Horizontal" Spacing="6">
-                                        <FontIcon Glyph="&#xE774;" FontSize="13" />
-                                        <TextBlock Text="Open URL" FontSize="12" />
-                                    </StackPanel>
-                                </Button>
-                            </Grid>
-                            <Button HorizontalAlignment="Stretch" Click="OpenDefaultAppsButton_Click" CornerRadius="8">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <FontIcon Glyph="&#xE713;" FontSize="13" />
-                                    <TextBlock Text="Default App Associations (Windows Settings)" FontSize="12" />
-                                </StackPanel>
-                            </Button>
-                        </StackPanel>
-
-                        <!-- Media Info -->
-                        <Border Padding="12" CornerRadius="10" Background="#14FFFFFF">
-                            <StackPanel Spacing="4">
-                                <TextBlock Text="ENGINE" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
-                                <TextBlock x:Name="EngineInfoText" Text="libmpv · Hardware Decode (auto-safe)" FontSize="12" Foreground="#DDFFFFFF" TextWrapping="Wrap" />
-                            </StackPanel>
-                        </Border>
-                    </StackPanel>
-                </ScrollViewer>
-
-                <!-- Tab 2: Video Presets & Color Adjustments -->
-                <ScrollViewer x:Name="VideoPanel" Grid.Row="1" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
-                    <StackPanel Spacing="14">
-                        <StackPanel Spacing="6">
-                            <TextBlock Text="HARDWARE / SOFTWARE DECODING" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
-                            <ComboBox
-                                x:Name="DecodeModeCombo"
-                                HorizontalAlignment="Stretch"
-                                SelectedIndex="0"
-                                SelectionChanged="DecodeModeCombo_SelectionChanged">
-                                <ComboBoxItem Content="Auto (GPU + Fallback)" Tag="auto" />
-                                <ComboBoxItem Content="Force GPU Hardware (D3D11VA / NVDEC)" Tag="hw" />
-                                <ComboBoxItem Content="Force CPU Software (FFmpeg)" Tag="sw" />
-                            </ComboBox>
-                            <Button HorizontalAlignment="Stretch" Click="StatsForNerdsMenu_Click" CornerRadius="8">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <FontIcon Glyph="&#xE9D9;" FontSize="13" />
-                                    <TextBlock Text="Toggle Stats for Nerds (I)" FontSize="12" />
-                                </StackPanel>
-                            </Button>
-                        </StackPanel>
-
-                        <StackPanel Spacing="6">
-                            <TextBlock Text="GLSL SHADER ENHANCEMENT" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
-                            <ComboBox
-                                x:Name="ShaderCombo"
-                                HorizontalAlignment="Stretch"
-                                SelectedIndex="0"
-                                SelectionChanged="ShaderCombo_SelectionChanged">
-                                <ComboBoxItem Content="Off (Native)" Tag="none" />
-                                <ComboBoxItem Content="Anime Crisp LineArt (GLSL)" Tag="anime-lineart" />
-                                <ComboBoxItem Content="Cinema Adaptive Sharpen · CAS (GLSL)" Tag="cinema-cas" />
-                                <ComboBoxItem Content="HDR Micro-Contrast Clarity (GLSL)" Tag="clarity-boost" />
-                            </ComboBox>
-                        </StackPanel>
-
-                        <StackPanel Spacing="6">
-                            <TextBlock Text="QUALITY &amp; SHADER PRESET" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
-                            <ComboBox
-                                x:Name="PresetCombo"
-                                HorizontalAlignment="Stretch"
-                                SelectedIndex="0"
-                                SelectionChanged="PresetCombo_SelectionChanged">
-                                <ComboBoxItem Content="Balanced (Default)" Tag="balanced" />
-                                <ComboBoxItem Content="Cinema HDR (BT.2390 + Spline36 + Deband)" Tag="cinema-hdr" />
-                                <ComboBoxItem Content="Anime Crisp (EWA Lanczos + Sharpen)" Tag="anime-crisp" />
-                                <ComboBoxItem Content="Vivid Color" Tag="vivid" />
-                                <ComboBoxItem Content="Low Power (Battery Saver)" Tag="low-power" />
-                            </ComboBox>
-                        </StackPanel>
-
-                        <StackPanel Spacing="6">
-                            <TextBlock Text="ASPECT RATIO &amp; ROTATION" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
-                            <Grid ColumnSpacing="8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <ComboBox
-                                    x:Name="AspectCombo"
-                                    Grid.Column="0"
-                                    HorizontalAlignment="Stretch"
-                                    SelectedIndex="0"
-                                    SelectionChanged="AspectCombo_SelectionChanged">
-                                    <ComboBoxItem Content="Auto" Tag="auto" />
-                                    <ComboBoxItem Content="16:9" Tag="16:9" />
-                                    <ComboBoxItem Content="4:3" Tag="4:3" />
-                                    <ComboBoxItem Content="2.35:1 Cinema" Tag="2.35:1" />
-                                    <ComboBoxItem Content="Fill (Stretch)" Tag="stretch" />
-                                </ComboBox>
-                                <Button Grid.Column="1" Click="RotateButton_Click" CornerRadius="8" ToolTipService.ToolTip="Rotate 90°">
-                                    <StackPanel Orientation="Horizontal" Spacing="5">
-                                        <FontIcon Glyph="&#xE7AD;" FontSize="13" />
-                                        <TextBlock x:Name="RotateText" Text="0°" FontSize="12" />
-                                    </StackPanel>
-                                </Button>
-                            </Grid>
-                        </StackPanel>
-
-                        <StackPanel Spacing="6">
-                            <TextBlock Text="COLOR EQUALIZER" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
-                            <Grid ColumnSpacing="8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="74" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0" Text="Brightness" FontSize="12" Foreground="#CCFFFFFF" VerticalAlignment="Center" />
-                                <Slider x:Name="BrightnessSlider" Grid.Column="1" Minimum="-50" Maximum="50" Value="0" ValueChanged="EqSlider_ValueChanged" Tag="brightness" />
-                            </Grid>
-                            <Grid ColumnSpacing="8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="74" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0" Text="Contrast" FontSize="12" Foreground="#CCFFFFFF" VerticalAlignment="Center" />
-                                <Slider x:Name="ContrastSlider" Grid.Column="1" Minimum="-50" Maximum="50" Value="0" ValueChanged="EqSlider_ValueChanged" Tag="contrast" />
-                            </Grid>
-                            <Grid ColumnSpacing="8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="74" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0" Text="Saturation" FontSize="12" Foreground="#CCFFFFFF" VerticalAlignment="Center" />
-                                <Slider x:Name="SaturationSlider" Grid.Column="1" Minimum="-50" Maximum="50" Value="0" ValueChanged="EqSlider_ValueChanged" Tag="saturation" />
-                            </Grid>
-                            <Grid ColumnSpacing="8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="74" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0" Text="Gamma" FontSize="12" Foreground="#CCFFFFFF" VerticalAlignment="Center" />
-                                <Slider x:Name="GammaSlider" Grid.Column="1" Minimum="-50" Maximum="50" Value="0" ValueChanged="EqSlider_ValueChanged" Tag="gamma" />
-                            </Grid>
-                            <Button HorizontalAlignment="Stretch" Click="ResetVideoButton_Click" CornerRadius="8" Margin="0,4,0,0">
-                                <TextBlock Text="Reset Video Adjustments" FontSize="12" />
-                            </Button>
-                        </StackPanel>
-                    </StackPanel>
-                </ScrollViewer>
-
-                <!-- Tab 3: Playlist -->
-                <Grid x:Name="PlaylistPanel" Grid.Row="1" Visibility="Collapsed" RowSpacing="10">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
-
-                    <TextBlock
-                        x:Name="PlaylistSummaryText"
-                        Grid.Row="0"
-                        Text="AUTO-FOLDER PLAYLIST"
-                        FontSize="10.5"
-                        FontWeight="SemiBold"
-                        Foreground="{StaticResource SubtleTextBrush}" />
-
-                    <ListView
-                        x:Name="PlaylistListView"
-                        Grid.Row="1"
-                        SelectionMode="Single"
-                        ItemClick="PlaylistListView_ItemClick"
-                        IsItemClickEnabled="True">
-                        <ListView.ItemTemplate>
-                            <DataTemplate>
-                                <TextBlock
-                                    Text="{Binding DisplayName}"
-                                    FontSize="12.5"
-                                    TextTrimming="CharacterEllipsis"
-                                    Padding="4,6" />
-                            </DataTemplate>
-                        </ListView.ItemTemplate>
-                    </ListView>
-
-                    <Grid Grid.Row="2" ColumnSpacing="8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <Button Grid.Column="0" HorizontalAlignment="Stretch" Click="AddToPlaylistButton_Click" CornerRadius="8">
-                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                <FontIcon Glyph="&#xE710;" FontSize="12" />
-                                <TextBlock Text="Add Files" FontSize="12" />
-                            </StackPanel>
-                        </Button>
-                        <Button Grid.Column="1" Content="Clear" Click="ClearPlaylistButton_Click" CornerRadius="8" FontSize="12" />
-                    </Grid>
-                </Grid>
-            </Grid>
-        </Border>
-
-        <!-- Layer 8: Modern Glass Settings Overlay (Ctrl+, or Gear Icon) -->
+        <!-- Settings Overlay (Ctrl+,) -->
         <Grid
             x:Name="SettingsOverlay"
             HorizontalAlignment="Stretch"
@@ -1223,32 +1550,23 @@
                     </Grid.RowDefinitions>
 
                     <Grid Grid.Row="0">
-                        <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE713;" FontSize="16" Foreground="#60A5FA" />
-                            <TextBlock Text="FluentMPV Settings" FontSize="17" FontWeight="SemiBold" Foreground="#F4FFFFFF" />
-                        </StackPanel>
-                        <Button
-                            HorizontalAlignment="Right"
-                            Style="{StaticResource OscIconButtonStyle}"
-                            Click="CloseSettingsButton_Click"
-                            MinWidth="30"
-                            MinHeight="30"
-                            Padding="4">
+                        <TextBlock Text="FluentMPV 设置" FontSize="17" FontWeight="SemiBold" Foreground="#F8FFFFFF" VerticalAlignment="Center" />
+                        <Button HorizontalAlignment="Right" Style="{StaticResource OscIconButtonStyle}" AutomationProperties.Name="关闭设置" Click="CloseSettingsButton_Click" MinWidth="30" MinHeight="30" Padding="4">
                             <FontIcon Glyph="&#xE711;" FontSize="12" />
                         </Button>
                     </Grid>
 
                     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0,0,8,0">
                         <StackPanel Spacing="14">
-                            <TextBlock Text="PLAYBACK &amp; BEHAVIOR" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
-                            <ToggleSwitch x:Name="SetAutoResumeToggle" Header="Auto-Resume Watch History" Toggled="SettingsToggle_Changed" />
-                            <ToggleSwitch x:Name="SetAutoFolderToggle" Header="Auto-Load Sibling Videos into Playlist" Toggled="SettingsToggle_Changed" />
-                            <ToggleSwitch x:Name="SetSingleInstanceToggle" Header="Single-Instance Window Reuse" Toggled="SettingsToggle_Changed" />
-                            <ToggleSwitch x:Name="SetThumbnailsToggle" Header="Seekbar Hover Video Thumbnail Previews" Toggled="SettingsToggle_Changed" />
+                            <TextBlock Text="播放与体验" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
+                            <ToggleSwitch x:Name="SetAutoResumeToggle" Header="自动记忆并恢复上次观看进度" Toggled="SettingsToggle_Changed" />
+                            <ToggleSwitch x:Name="SetAutoFolderToggle" Header="自动将同目录剧集加入播放队列" Toggled="SettingsToggle_Changed" />
+                            <ToggleSwitch x:Name="SetSingleInstanceToggle" Header="单实例窗口复用" Toggled="SettingsToggle_Changed" />
+                            <ToggleSwitch x:Name="SetThumbnailsToggle" Header="进度条悬停实时画面缩略图预览" Toggled="SettingsToggle_Changed" />
 
                             <Border Height="1" Background="#1AFFFFFF" Margin="0,4" />
-                            <TextBlock Text="SUBTITLE APPEARANCE" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
-                            <ComboBox x:Name="SetSubFontCombo" Header="Subtitle Font Family" HorizontalAlignment="Stretch" SelectionChanged="SettingsSubFont_Changed">
+                            <TextBlock Text="字幕字体" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
+                            <ComboBox x:Name="SetSubFontCombo" Header="首选字幕字体" HorizontalAlignment="Stretch" SelectionChanged="SettingsSubFont_Changed">
                                 <ComboBoxItem Content="Microsoft YaHei UI" Tag="Microsoft YaHei UI" />
                                 <ComboBoxItem Content="Segoe UI" Tag="Segoe UI" />
                                 <ComboBoxItem Content="Noto Sans CJK SC" Tag="Noto Sans CJK SC" />
@@ -1256,30 +1574,28 @@
                                 <ComboBoxItem Content="Arial" Tag="Arial" />
                             </ComboBox>
 
-                            <Border Height="1" Background="#1AFFFFFF" Margin="0,4" />
-                            <TextBlock Text="MODULAR SUBTITLE PLUGIN (OPTIONAL CLI)" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
-                            <TextBox
-                                x:Name="SetSubPluginCommandBox"
-                                Header="External Subtitle Generator Command"
-                                PlaceholderText="e.g. whisper-cli -m ggml-base.bin -f &quot;{input}&quot; -osrt -of &quot;{output}&quot;"
-                                TextChanged="SettingsSubPlugin_TextChanged" />
+                            <StackPanel x:Name="SetPluginSection" Spacing="6">
+                                <Border Height="1" Background="#1AFFFFFF" Margin="0,4" />
+                                <TextBlock Text="可选本地字幕生成 CLI" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
+                                <TextBox
+                                    x:Name="SetSubPluginCommandBox"
+                                    Header="外部 CLI 命令模板"
+                                    PlaceholderText="e.g. whisper-cli -m ggml-base.bin -f &quot;{input}&quot; -osrt -of &quot;{output}&quot;"
+                                    TextChanged="SettingsSubPlugin_TextChanged" />
+                            </StackPanel>
 
                             <Border Height="1" Background="#1AFFFFFF" Margin="0,4" />
-                            <TextBlock Text="ABOUT, UPDATES &amp; PRIVACY" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
+                            <TextBlock Text="关于、隐私与开源合规" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
                             <Border Padding="12" CornerRadius="10" Background="#14FFFFFF">
                                 <StackPanel Spacing="8">
-                                    <TextBlock Text="FluentMPV v1.0.0 · 100% Ad-Free · Zero Telemetry" FontSize="12.5" FontWeight="SemiBold" Foreground="#F0FFFFFF" />
-                                    <TextBlock Text="Native WinUI 3 + libmpv + Persistent D3D11 GPU Bridge. All settings, NAS profiles &amp; watch history stay 100% local." FontSize="11.5" Foreground="#AAFFFFFF" TextWrapping="Wrap" />
+                                    <TextBlock Text="FluentMPV · 100% 无广告 · 零遥测" FontSize="12.5" FontWeight="SemiBold" Foreground="#F4FFFFFF" />
+                                    <TextBlock Text="基于 WinUI 3 + SwapChainPanel + 动态链接 libmpv 构建。所有历史记录与偏好仅保存在本地设备。" FontSize="11.5" Foreground="#AAFFFFFF" TextWrapping="Wrap" />
                                     <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">
-                                        <Button x:Name="CheckUpdatesBtn" Click="CheckUpdatesButton_Click" CornerRadius="8" Padding="12,5">
-                                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                                <FontIcon Glyph="&#xE895;" FontSize="12" />
-                                                <TextBlock Text="Check for Updates" FontSize="12" />
-                                            </StackPanel>
-                                        </Button>
-                                        <Button x:Name="OpenReleasePageBtn" Content="Download Update" Click="OpenReleasePageButton_Click" Style="{StaticResource AccentButtonStyle}" CornerRadius="8" Padding="12,5" Visibility="Collapsed" />
+                                        <Button Style="{StaticResource LumenOptionPillStyle}" Width="168" Click="OpenLicensesButton_Click" Content="开源致谢与 LGPL 声明" />
+                                        <Button x:Name="CheckUpdatesBtn" Style="{StaticResource LumenOptionPillStyle}" Width="120" Click="CheckUpdatesButton_Click" Content="检查更新" />
+                                        <Button x:Name="OpenReleasePageBtn" Content="前往下载" Click="OpenReleasePageButton_Click" Background="#FFFFFFFF" Foreground="#FF050609" CornerRadius="8" Padding="12,5" Visibility="Collapsed" />
                                     </StackPanel>
-                                    <TextBlock x:Name="UpdateStatusText" Text="Update checks only run when you click the button above." FontSize="11" Foreground="#88FFFFFF" TextWrapping="Wrap" />
+                                    <TextBlock x:Name="UpdateStatusText" Text="" FontSize="11" Foreground="#88FFFFFF" TextWrapping="Wrap" Visibility="Collapsed" />
                                 </StackPanel>
                             </Border>
                         </StackPanel>
@@ -1291,14 +1607,61 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <Button Grid.Column="0" Content="Reset Defaults" Click="ResetSettingsButton_Click" CornerRadius="8" />
-                        <Button Grid.Column="2" Content="Done" Style="{StaticResource AccentButtonStyle}" Click="CloseSettingsButton_Click" CornerRadius="8" Padding="20,7" />
+                        <Button Grid.Column="0" Style="{StaticResource LumenOptionPillStyle}" Width="110" Content="恢复默认" Click="ResetSettingsButton_Click" />
+                        <Button Grid.Column="2" Content="完成" Background="#FFFFFFFF" Foreground="#FF050609" FontWeight="SemiBold" Click="CloseSettingsButton_Click" CornerRadius="8" Padding="22,7" />
                     </Grid>
                 </Grid>
             </Border>
         </Grid>
 
-        <!-- Layer 9: Direct NAS & Media Library Browser Overlay (WebDAV / Emby / Jellyfin / SMB, Ctrl+L) -->
+        <!-- §6.3 LGPL v2.1+ Open-Source Attribution & Third-Party Notices Modal -->
+        <Grid
+            x:Name="LicensesOverlay"
+            HorizontalAlignment="Stretch"
+            VerticalAlignment="Stretch"
+            Background="#A805060A"
+            Visibility="Collapsed"
+            PointerEntered="Osc_PointerEntered"
+            PointerExited="Osc_PointerExited">
+            <Border
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Width="560"
+                MaxHeight="560"
+                Padding="24,20"
+                CornerRadius="18"
+                Background="{StaticResource DrawerAcrylicBrush}"
+                BorderBrush="{StaticResource GlassBorderBrush}"
+                BorderThickness="1">
+                <Grid RowSpacing="12">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <Grid Grid.Row="0">
+                        <TextBlock Text="开源软件致谢与 LGPL v2.1+ 许可声明" FontSize="16" FontWeight="SemiBold" Foreground="#F8FFFFFF" VerticalAlignment="Center" />
+                        <Button HorizontalAlignment="Right" Style="{StaticResource OscIconButtonStyle}" AutomationProperties.Name="关闭开源致谢" Click="CloseLicensesButton_Click" MinWidth="30" MinHeight="30" Padding="4">
+                            <FontIcon Glyph="&#xE711;" FontSize="12" />
+                        </Button>
+                    </Grid>
+                    <Border Grid.Row="1" Padding="14" CornerRadius="10" Background="#66000000" BorderBrush="#1AFFFFFF" BorderThickness="1">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <TextBlock
+                                x:Name="LgplNoticeTextBlock"
+                                FontSize="11.5"
+                                FontFamily="Cascadia Mono, Consolas"
+                                Foreground="#DCE6F2FF"
+                                TextWrapping="Wrap"
+                                IsTextSelectionEnabled="True" />
+                        </ScrollViewer>
+                    </Border>
+                    <Button Grid.Row="2" HorizontalAlignment="Right" Content="关闭" Background="#FFFFFFFF" Foreground="#FF050609" FontWeight="SemiBold" CornerRadius="8" Padding="22,7" Click="CloseLicensesButton_Click" />
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- Direct NAS & Media Library Browser Overlay (Ctrl+L) -->
         <Grid
             x:Name="NetworkLibraryOverlay"
             HorizontalAlignment="Stretch"
@@ -1325,16 +1688,10 @@
 
                     <Grid Grid.Row="0">
                         <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE8CE;" FontSize="16" Foreground="#60A5FA" />
-                            <TextBlock Text="NAS &amp; Media Servers (Direct Stream · Zero Transcoding)" FontSize="16" FontWeight="SemiBold" Foreground="#F4FFFFFF" />
+                            <FontIcon Glyph="&#xE8CE;" FontSize="16" Foreground="#FFFFFF" />
+                            <TextBlock Text="NAS &amp; 媒体服务器直连 (WebDAV / Emby / Jellyfin / SMB)" FontSize="16" FontWeight="SemiBold" Foreground="#F4FFFFFF" />
                         </StackPanel>
-                        <Button
-                            HorizontalAlignment="Right"
-                            Style="{StaticResource OscIconButtonStyle}"
-                            Click="CloseNetworkLibraryButton_Click"
-                            MinWidth="30"
-                            MinHeight="30"
-                            Padding="4">
+                        <Button HorizontalAlignment="Right" Style="{StaticResource OscIconButtonStyle}" AutomationProperties.Name="关闭媒体库" Click="CloseNetworkLibraryButton_Click" MinWidth="30" MinHeight="30" Padding="4">
                             <FontIcon Glyph="&#xE711;" FontSize="12" />
                         </Button>
                     </Grid>
@@ -1345,92 +1702,65 @@
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
 
-                        <!-- Left: Saved Servers + Add Server Form -->
                         <Grid Grid.Column="0" RowSpacing="10">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="*" />
                                 <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
-
-                            <TextBlock Grid.Row="0" Text="SAVED SERVERS" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
-
-                            <ListView
-                                x:Name="ServerListView"
-                                Grid.Row="1"
-                                SelectionMode="Single"
-                                IsItemClickEnabled="True"
-                                ItemClick="ServerListView_ItemClick">
+                            <TextBlock Grid.Row="0" Text="已保存服务器" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
+                            <ListView x:Name="ServerListView" Grid.Row="1" SelectionMode="Single" IsItemClickEnabled="True" ItemClick="ServerListView_ItemClick">
                                 <ListView.ItemTemplate>
                                     <DataTemplate>
                                         <StackPanel Padding="4,6" Spacing="2">
                                             <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold" Foreground="#F0FFFFFF" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock Text="{Binding BadgeText}" FontSize="10" Foreground="#60A5FA" />
+                                            <TextBlock Text="{Binding BadgeText}" FontSize="10" Foreground="#A6FFFFFF" />
                                         </StackPanel>
                                     </DataTemplate>
                                 </ListView.ItemTemplate>
                             </ListView>
-
                             <Border Grid.Row="2" Padding="10" CornerRadius="10" Background="#14FFFFFF" BorderBrush="#1AFFFFFF" BorderThickness="1">
                                 <StackPanel Spacing="6">
-                                    <TextBlock Text="ADD SERVER" FontSize="10" FontWeight="SemiBold" Foreground="#99FFFFFF" />
+                                    <TextBlock Text="添加服务器" FontSize="10" FontWeight="SemiBold" Foreground="#99FFFFFF" />
                                     <ComboBox x:Name="NewServerTypeCombo" HorizontalAlignment="Stretch" SelectedIndex="0">
                                         <ComboBoxItem Content="WebDAV (Alist / NAS)" Tag="webdav" />
                                         <ComboBoxItem Content="Emby / Jellyfin" Tag="emby" />
-                                        <ComboBoxItem Content="SMB / LAN Folder" Tag="smb" />
+                                        <ComboBoxItem Content="SMB / 局域网共享" Tag="smb" />
                                     </ComboBox>
-                                    <TextBox x:Name="NewServerNameBox" PlaceholderText="Display Name (e.g. Home NAS)" />
-                                    <TextBox x:Name="NewServerEndpointBox" PlaceholderText="https://nas:5244/dav or \\NAS\Movies" />
-                                    <TextBox x:Name="NewServerUserBox" PlaceholderText="Username (WebDAV optional)" />
-                                    <PasswordBox x:Name="NewServerSecretBox" PlaceholderText="Password or Emby/Jellyfin API Key" />
+                                    <TextBox x:Name="NewServerNameBox" PlaceholderText="显示名称 (如 Home NAS)" />
+                                    <TextBox x:Name="NewServerEndpointBox" PlaceholderText="https://nas:5244/dav 或 \\NAS\Movies" />
+                                    <TextBox x:Name="NewServerUserBox" PlaceholderText="用户名 (可选)" />
+                                    <PasswordBox x:Name="NewServerSecretBox" PlaceholderText="密码 或 Emby API Key" />
                                     <Grid ColumnSpacing="6">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <Button Grid.Column="0" HorizontalAlignment="Stretch" Content="Add &amp; Connect" Style="{StaticResource AccentButtonStyle}" Click="AddServerButton_Click" CornerRadius="8" />
-                                        <Button Grid.Column="1" Content="Del" Click="DeleteServerButton_Click" CornerRadius="8" ToolTipService.ToolTip="Remove selected server" />
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                        <Button Grid.Column="0" HorizontalAlignment="Stretch" Content="添加并连接" Background="#FFFFFFFF" Foreground="#FF050609" FontWeight="SemiBold" Click="AddServerButton_Click" CornerRadius="8" />
+                                        <Button Grid.Column="1" Content="删除" Click="DeleteServerButton_Click" CornerRadius="8" />
                                     </Grid>
                                 </StackPanel>
                             </Border>
                         </Grid>
 
-                        <!-- Right: Remote Folder / Media File Browser -->
                         <Grid Grid.Column="1" RowSpacing="8">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="*" />
                                 <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
-
                             <Grid Grid.Row="0" ColumnSpacing="8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                 <Button x:Name="RemoteBackBtn" Grid.Column="0" Click="RemoteBackButton_Click" CornerRadius="8" Padding="10,5" IsEnabled="False">
                                     <FontIcon Glyph="&#xE72B;" FontSize="12" />
                                 </Button>
-                                <TextBlock x:Name="RemotePathText" Grid.Column="1" Text="Select or add a server on the left to browse 4K movies &amp; shows." FontSize="12" Foreground="#CCFFFFFF" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                <TextBlock x:Name="RemotePathText" Grid.Column="1" Text="在左侧选择或添加服务器以直连播放影片" FontSize="12" Foreground="#CCFFFFFF" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                 <ProgressRing x:Name="RemoteLoadingRing" Grid.Column="2" Width="18" Height="18" IsActive="False" Visibility="Collapsed" />
                             </Grid>
-
                             <Border Grid.Row="1" CornerRadius="10" Background="#10FFFFFF" BorderBrush="#1AFFFFFF" BorderThickness="1">
-                                <ListView
-                                    x:Name="RemoteItemsListView"
-                                    SelectionMode="None"
-                                    IsItemClickEnabled="True"
-                                    ItemClick="RemoteItemsListView_ItemClick">
+                                <ListView x:Name="RemoteItemsListView" SelectionMode="None" IsItemClickEnabled="True" ItemClick="RemoteItemsListView_ItemClick">
                                     <ListView.ItemTemplate>
                                         <DataTemplate>
                                             <Grid Padding="6,7" ColumnSpacing="10">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto" />
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-                                                <FontIcon Grid.Column="0" Glyph="{Binding IconGlyph}" FontSize="14" Foreground="#93C5FD" />
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                <FontIcon Grid.Column="0" Glyph="{Binding IconGlyph}" FontSize="14" Foreground="#D9FFFFFF" />
                                                 <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="13" Foreground="#F0FFFFFF" TextTrimming="CharacterEllipsis" />
                                                 <TextBlock Grid.Column="2" Text="{Binding MetaText}" FontSize="11" Foreground="#88FFFFFF" FontFamily="Cascadia Mono, Consolas" />
                                             </Grid>
@@ -1438,7 +1768,6 @@
                                     </ListView.ItemTemplate>
                                 </ListView>
                             </Border>
-
                             <TextBlock x:Name="RemoteStatusText" Grid.Row="2" Text="" FontSize="11.5" Foreground="#F87171" TextWrapping="Wrap" />
                         </Grid>
                     </Grid>

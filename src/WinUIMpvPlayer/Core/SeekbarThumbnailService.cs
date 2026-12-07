@@ -18,8 +18,8 @@ public sealed record ThumbnailFrame(
 /// </summary>
 public sealed unsafe class SeekbarThumbnailService : IDisposable
 {
-    public const int ThumbWidth = 224;
-    public const int ThumbHeight = 126;
+    public const int ThumbWidth = 240;
+    public const int ThumbHeight = 135;
     private const int MaxCacheEntries = 40;
     private const int BucketStepSeconds = 2;
 

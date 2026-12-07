@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Windows.Media;
+using Windows.System.Display;
 
 namespace WinUIMpvPlayer.Core;
 
@@ -56,9 +57,25 @@ internal static class SystemIntegration
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(nint hWnd, out RectStruct lpRect);
 
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(nint hWnd);
+
     private const int SwRestore = 9;
     private static bool _isCursorHidden;
     private static bool _isPreventingSleep;
+    private static DisplayRequest? _displayRequest;
+
+    public static double GetDpiScale(nint hwnd)
+    {
+        if (hwnd == nint.Zero) return 1.0;
+        try
+        {
+            uint dpi = GetDpiForWindow(hwnd);
+            if (dpi >= 96 && dpi <= 480) return dpi / 96.0;
+        }
+        catch { }
+        return 1.0;
+    }
 
     public static bool TryGetCursorPosition(nint hwnd, out int x, out int y, out bool isInsideWindow)
     {
@@ -94,10 +111,21 @@ internal static class SystemIntegration
         if (keepAwake)
         {
             SetThreadExecutionState((uint)(ExecutionState.EsContinuous | ExecutionState.EsDisplayRequired | ExecutionState.EsSystemRequired));
+            try
+            {
+                _displayRequest ??= new DisplayRequest();
+                _displayRequest.RequestActive();
+            }
+            catch { }
         }
         else
         {
             SetThreadExecutionState((uint)ExecutionState.EsContinuous);
+            try
+            {
+                _displayRequest?.RequestRelease();
+            }
+            catch { }
         }
     }
 

@@ -12,6 +12,7 @@ bld/
 [Ll]ogs/
 publish/
 dist/
+artifacts/
 
 # Visual Studio / Rider / VS Code
 .vs/

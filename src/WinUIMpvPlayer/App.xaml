@@ -10,54 +10,93 @@
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
 
-            <!-- IINA-inspired dark glass tokens -->
+            <!-- §2.1 LUMEN Fluent Design 2 In-App Acrylic & Glass Tokens -->
             <AcrylicBrush
                 x:Key="OscAcrylicBrush"
-                TintColor="#141418"
-                TintOpacity="0.72"
-                TintLuminosityOpacity="0.65"
-                FallbackColor="#D916161C" />
+                TintColor="#0E1016"
+                TintOpacity="0.54"
+                TintLuminosityOpacity="0.68"
+                FallbackColor="#CC0E1016" />
 
             <AcrylicBrush
                 x:Key="DrawerAcrylicBrush"
-                TintColor="#121216"
-                TintOpacity="0.78"
-                TintLuminosityOpacity="0.72"
-                FallbackColor="#E814141A" />
+                TintColor="#0E1016"
+                TintOpacity="0.58"
+                TintLuminosityOpacity="0.68"
+                FallbackColor="#D60E1016" />
 
             <AcrylicBrush
                 x:Key="OsdPillBrush"
-                TintColor="#18181E"
-                TintOpacity="0.78"
-                TintLuminosityOpacity="0.75"
-                FallbackColor="#DC18181E" />
+                TintColor="#101219"
+                TintOpacity="0.52"
+                TintLuminosityOpacity="0.66"
+                FallbackColor="#C8101219" />
 
-            <SolidColorBrush x:Key="GlassBorderBrush" Color="#28FFFFFF" />
-            <SolidColorBrush x:Key="SubtleTextBrush" Color="#A6FFFFFF" />
-            <SolidColorBrush x:Key="MutedIconBrush" Color="#CCFFFFFF" />
+            <SolidColorBrush x:Key="GlassBorderBrush" Color="#24FFFFFF" />
+            <SolidColorBrush x:Key="GlassInnerHighlightBrush" Color="#1FFFFFFF" />
+            <SolidColorBrush x:Key="SubtleTextBrush" Color="#B3FFFFFF" />
+            <SolidColorBrush x:Key="MutedIconBrush" Color="#D9FFFFFF" />
 
-            <!-- Icon-only subtle transport button style -->
+            <!-- Monochrome White-on-Glass Slider Theme Overrides (zero stock WinUI blue) -->
+            <SolidColorBrush x:Key="SliderTrackFill" Color="#38FFFFFF" />
+            <SolidColorBrush x:Key="SliderTrackFillPointerOver" Color="#4DFFFFFF" />
+            <SolidColorBrush x:Key="SliderTrackFillPressed" Color="#4DFFFFFF" />
+            <SolidColorBrush x:Key="SliderTrackValueFill" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="SliderTrackValueFillPointerOver" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="SliderTrackValueFillPressed" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="SliderThumbBackground" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="SliderThumbBackgroundPointerOver" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="SliderThumbBackgroundPressed" Color="#F2FFFFFF" />
+
+            <!-- LUMEN Transport Icon Button -->
             <Style x:Key="OscIconButtonStyle" TargetType="Button">
                 <Setter Property="Background" Value="Transparent" />
                 <Setter Property="BorderBrush" Value="Transparent" />
                 <Setter Property="BorderThickness" Value="0" />
-                <Setter Property="Foreground" Value="#E6FFFFFF" />
-                <Setter Property="Padding" Value="8" />
-                <Setter Property="MinWidth" Value="34" />
-                <Setter Property="MinHeight" Value="34" />
+                <Setter Property="Foreground" Value="#D9FFFFFF" />
+                <Setter Property="Padding" Value="7" />
+                <Setter Property="MinWidth" Value="32" />
+                <Setter Property="MinHeight" Value="32" />
                 <Setter Property="CornerRadius" Value="8" />
                 <Setter Property="HorizontalContentAlignment" Value="Center" />
                 <Setter Property="VerticalContentAlignment" Value="Center" />
             </Style>
 
-            <!-- Primary circular Play/Pause button -->
-            <Style x:Key="PrimaryPlayButtonStyle" TargetType="Button">
-                <Setter Property="Background" Value="#EBF5F7FA" />
-                <Setter Property="Foreground" Value="#111116" />
+            <!-- §2.1 Lightweight Auxiliary Header Pill (TintColor=#101219, TintOpacity=0.52, CornerRadius=8) -->
+            <Style x:Key="LumenHeaderPillStyle" TargetType="Button">
+                <Setter Property="Background" Value="{StaticResource OsdPillBrush}" />
+                <Setter Property="BorderBrush" Value="#21FFFFFF" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="Foreground" Value="#D9FFFFFF" />
+                <Setter Property="Padding" Value="10,5" />
+                <Setter Property="MinHeight" Value="30" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+            </Style>
+
+            <!-- LUMEN Popover Option Pill -->
+            <Style x:Key="LumenOptionPillStyle" TargetType="Button">
+                <Setter Property="Background" Value="#1AFFFFFF" />
+                <Setter Property="BorderBrush" Value="Transparent" />
                 <Setter Property="BorderThickness" Value="0" />
-                <Setter Property="Width" Value="42" />
-                <Setter Property="Height" Value="42" />
-                <Setter Property="CornerRadius" Value="21" />
+                <Setter Property="Foreground" Value="#D9FFFFFF" />
+                <Setter Property="Padding" Value="10,6" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+            </Style>
+
+            <!-- §4.3 Primary Play/Pause Circle (36x36 pure white, black icon) -->
+            <Style x:Key="PrimaryPlayButtonStyle" TargetType="Button">
+                <Setter Property="Background" Value="#FFFFFFFF" />
+                <Setter Property="Foreground" Value="#FF050609" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Width" Value="36" />
+                <Setter Property="Height" Value="36" />
+                <Setter Property="CornerRadius" Value="18" />
                 <Setter Property="Padding" Value="0" />
                 <Setter Property="HorizontalContentAlignment" Value="Center" />
                 <Setter Property="VerticalContentAlignment" Value="Center" />
