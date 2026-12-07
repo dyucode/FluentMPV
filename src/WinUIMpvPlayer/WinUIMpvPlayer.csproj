@@ -57,15 +57,29 @@
     <PackageReference Include="Silk.NET.OpenGL" Version="2.21.0" />
   </ItemGroup>
 
-  <!-- Bundle architecture-specific LGPL v2.1+ libmpv-2.dll (§6.1 & §6.3) -->
-  <ItemGroup Condition="'$(RuntimeIdentifier)' == 'win-x64' or '$(Platform)' == 'x64'">
+  <!-- Bundle architecture-specific libmpv-2.dll (StoreBuild strictly uses verified LGPL v2.1+ DLL per §6.3) -->
+  <ItemGroup Condition="'$(StoreBuild)' == 'true' and ('$(RuntimeIdentifier)' == 'win-x64' or '$(Platform)' == 'x64')">
+    <Content Include="..\..\native\win-x64-lgpl\libmpv-2.dll" Condition="Exists('..\..\native\win-x64-lgpl\libmpv-2.dll')">
+      <Link>libmpv-2.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(StoreBuild)' != 'true' and ('$(RuntimeIdentifier)' == 'win-x64' or '$(Platform)' == 'x64')">
     <Content Include="..\..\native\win-x64\libmpv-2.dll" Condition="Exists('..\..\native\win-x64\libmpv-2.dll')">
       <Link>libmpv-2.dll</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>
 
-  <ItemGroup Condition="'$(RuntimeIdentifier)' == 'win-arm64' or '$(Platform)' == 'ARM64'">
+  <ItemGroup Condition="'$(StoreBuild)' == 'true' and ('$(RuntimeIdentifier)' == 'win-arm64' or '$(Platform)' == 'ARM64')">
+    <Content Include="..\..\native\win-arm64-lgpl\libmpv-2.dll" Condition="Exists('..\..\native\win-arm64-lgpl\libmpv-2.dll')">
+      <Link>libmpv-2.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(StoreBuild)' != 'true' and ('$(RuntimeIdentifier)' == 'win-arm64' or '$(Platform)' == 'ARM64')">
     <Content Include="..\..\native\win-arm64\libmpv-2.dll" Condition="Exists('..\..\native\win-arm64\libmpv-2.dll')">
       <Link>libmpv-2.dll</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
