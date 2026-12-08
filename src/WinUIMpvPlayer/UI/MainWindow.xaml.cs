@@ -2062,6 +2062,10 @@ public sealed partial class MainWindow : Window
                 {
                     CloseAboutOverlay();
                 }
+                else if (AddServerModal.Visibility == Visibility.Visible)
+                {
+                    AddServerModal.Visibility = Visibility.Collapsed;
+                }
                 else if (NetworkLibraryOverlay.Visibility == Visibility.Visible)
                 {
                     CloseNetworkLibraryOverlay();
@@ -3903,157 +3907,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    // =========================================================================
-    // Direct NAS / Emby / Jellyfin / WebDAV Browser
-    // =========================================================================
-    private void OpenNetworkLibraryButton_Click(object sender, RoutedEventArgs e) => ToggleNetworkLibraryOverlay();
-    private void CloseNetworkLibraryButton_Click(object sender, RoutedEventArgs e) => CloseNetworkLibraryOverlay();
-
-    private void ToggleNetworkLibraryOverlay()
-    {
-        if (NetworkLibraryOverlay.Visibility == Visibility.Visible)
-        {
-            CloseNetworkLibraryOverlay();
-            return;
-        }
-
-        CloseActivePopover();
-        ApplyOverlayThemeHarmony();
-        RefreshServerListUi();
-        NetworkLibraryOverlay.Visibility = Visibility.Visible;
-        ShowChrome(keepVisible: true);
-    }
-
-    private void CloseNetworkLibraryOverlay()
-    {
-        NetworkLibraryOverlay.Visibility = Visibility.Collapsed;
-        SyncOverlayLockWithController();
-        ResetAutoHideTimer();
-    }
-
-    private void RefreshServerListUi()
-    {
-        ServerListView.ItemsSource = _serverStore.GetAll();
-    }
-
-    private async void AddServerButton_Click(object sender, RoutedEventArgs e)
-    {
-        var endpoint = NewServerEndpointBox.Text?.Trim() ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(endpoint))
-        {
-            RemoteStatusText.Text = "请输入 WebDAV URL、Emby/Jellyfin 地址或 SMB 共享路径（如 \\\\NAS\\Movies）。";
-            return;
-        }
-
-        var tag = (NewServerTypeCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "webdav";
-        var type = tag switch
-        {
-            "emby" => NetworkServerType.EmbyJellyfin,
-            "smb" => NetworkServerType.SmbShare,
-            _ => NetworkServerType.WebDav
-        };
-
-        var profile = new NetworkServerProfile
-        {
-            Name = string.IsNullOrWhiteSpace(NewServerNameBox.Text) ? endpoint : NewServerNameBox.Text.Trim(),
-            Type = type,
-            Endpoint = endpoint,
-            Username = NewServerUserBox.Text?.Trim() ?? string.Empty,
-            Secret = NewServerSecretBox.Password ?? string.Empty
-        };
-
-        _serverStore.AddOrUpdate(profile);
-        RefreshServerListUi();
-        NewServerNameBox.Text = string.Empty;
-        NewServerEndpointBox.Text = string.Empty;
-        NewServerUserBox.Text = string.Empty;
-        NewServerSecretBox.Password = string.Empty;
-
-        await ConnectAndBrowseServerAsync(profile, null, profile.Name, resetStack: true);
-    }
-
-    private void DeleteServerButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (ServerListView.SelectedItem is NetworkServerProfile selected)
-        {
-            _serverStore.Remove(selected.Id);
-            RefreshServerListUi();
-            if (_activeRemoteServer?.Id == selected.Id)
-            {
-                _activeRemoteServer = null;
-                RemoteItemsListView.ItemsSource = null;
-                RemotePathText.Text = "服务器已移除。";
-            }
-        }
-    }
-
-    private async void ServerListView_ItemClick(object sender, ItemClickEventArgs e)
-    {
-        if (e.ClickedItem is NetworkServerProfile profile)
-        {
-            await ConnectAndBrowseServerAsync(profile, null, profile.Name, resetStack: true);
-        }
-    }
-
-    private async void RemoteItemsListView_ItemClick(object sender, ItemClickEventArgs e)
-    {
-        if (e.ClickedItem is not RemoteMediaItem item || _activeRemoteServer == null) return;
-
-        if (item.IsFolder)
-        {
-            await ConnectAndBrowseServerAsync(_activeRemoteServer, item.PathOrId, item.Name, resetStack: false);
-        }
-        else if (!string.IsNullOrWhiteSpace(item.PlayableUrl))
-        {
-            CloseNetworkLibraryOverlay();
-            OpenPaths(new[] { item.PlayableUrl });
-            ShowOsd("\uE8CE", $"正在直连播放：{item.Name}");
-        }
-    }
-
-    private async void RemoteBackButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (_activeRemoteServer == null || _remoteNavStack.Count <= 1) return;
-        _remoteNavStack.Pop();
-        var prev = _remoteNavStack.Pop();
-        await ConnectAndBrowseServerAsync(_activeRemoteServer, prev.Key, prev.Label, resetStack: false);
-    }
-
-    private async Task ConnectAndBrowseServerAsync(NetworkServerProfile server, string? pathOrParentId, string label, bool resetStack)
-    {
-        _activeRemoteServer = server;
-        if (resetStack)
-        {
-            _remoteNavStack.Clear();
-        }
-        _remoteNavStack.Push((pathOrParentId, label));
-        RemoteBackBtn.IsEnabled = _remoteNavStack.Count > 1;
-        RemotePathText.Text = $"{server.Name} / {label}";
-        RemoteStatusText.Text = string.Empty;
-        RemoteLoadingRing.Visibility = Visibility.Visible;
-        RemoteLoadingRing.IsActive = true;
-
-        try
-        {
-            var items = await _networkLibrary.BrowseAsync(server, pathOrParentId);
-            RemoteItemsListView.ItemsSource = items;
-            if (items.Count == 0)
-            {
-                RemoteStatusText.Text = "当前目录为空或无受支持的媒体文件。";
-            }
-        }
-        catch (Exception ex)
-        {
-            RemoteItemsListView.ItemsSource = null;
-            RemoteStatusText.Text = $"连接失败: {ex.Message}";
-            AppLogger.Error($"NetworkLibrary browse failed ({server.Type})", ex);
-        }
-        finally
-        {
-            RemoteLoadingRing.IsActive = false;
-            RemoteLoadingRing.Visibility = Visibility.Collapsed;
-        }
-    }
+    // Network Media Library handlers live in MainWindow.Network.cs
 
     // =========================================================================
     // Hidden Debug Mode & Automated End-to-End Stress Harness

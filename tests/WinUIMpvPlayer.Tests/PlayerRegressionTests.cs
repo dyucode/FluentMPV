@@ -542,7 +542,8 @@ public sealed class Phase3EcosystemTests
         Assert.False(items[1].IsFolder);
         Assert.Equal("Dune_4K_HDR.mkv", items[1].Name);
         Assert.Contains("admin:p%40ss@nas.local:5244", items[1].PlayableUrl);
-        Assert.Equal("4.00 GB", items[1].MetaText);
+        Assert.Equal("4K · HDR", items[1].FormatBadge);
+        Assert.Contains("4.00 GB", items[1].MetaText);
     }
 
     [Fact]
@@ -552,7 +553,7 @@ public sealed class Phase3EcosystemTests
             {
               "Items": [
                 { "Id": "lib1", "Name": "Movies", "Type": "CollectionFolder", "IsFolder": true },
-                { "Id": "vid42", "Name": "Interstellar", "Type": "Movie", "IsFolder": false, "MediaSources": [ { "Size": 10737418240 } ] }
+                { "Id": "vid42", "Name": "Interstellar", "Type": "Movie", "IsFolder": false, "ImageTags": { "Primary": "abc999" }, "MediaSources": [ { "Size": 10737418240 } ] }
               ]
             }
             """;
@@ -562,7 +563,20 @@ public sealed class Phase3EcosystemTests
         Assert.True(items[0].IsFolder);
         Assert.False(items[1].IsFolder);
         Assert.Equal("http://192.168.1.10:8096/Videos/vid42/stream?static=true&api_key=secretkey123", items[1].PlayableUrl);
-        Assert.Equal("10.00 GB", items[1].MetaText);
+        Assert.Contains("/Items/vid42/Images/Primary?", items[1].PosterUrl);
+        Assert.Contains("10.00 GB", items[1].MetaText);
+    }
+
+    [Fact]
+    public void SmbNormalization_HandlesHostOnlyAndSchemePrefixes()
+    {
+        Assert.Equal(@"\\danielyu", NetworkLibraryService.NormalizeSmbEndpoint("danielyu"));
+        Assert.True(NetworkLibraryService.IsSmbHostRoot(@"\\danielyu"));
+        Assert.Equal(@"\\danielyu\movie", NetworkLibraryService.NormalizeSmbEndpoint("smb://danielyu/movie/"));
+        Assert.False(NetworkLibraryService.IsSmbHostRoot(@"\\danielyu\movie"));
+        Assert.Equal(@"\\192.168.1.10\share", NetworkLibraryService.NormalizeSmbEndpoint("//192.168.1.10/share"));
+        Assert.Equal(@"Z:\Movies", NetworkLibraryService.NormalizeSmbEndpoint(@"Z:/Movies/"));
+        Assert.False(NetworkLibraryService.IsSmbHostRoot(@"Z:\Movies"));
     }
 
     [Fact]
