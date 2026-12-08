@@ -139,10 +139,10 @@ public sealed partial class MainWindow
         double max = Math.Max(1e-6, samples.DefaultIfEmpty(0).Max());
         double barW = w / StatsGraphSamples;
 
-        // Reuse rectangles to avoid churn at 2 Hz
+        var brush = AccentBrush(alpha);
         while (canvas.Children.Count < StatsGraphSamples)
         {
-            canvas.Children.Add(new Rectangle { Fill = AccentBrush(alpha) });
+            canvas.Children.Add(new Rectangle { Fill = brush });
         }
 
         int offset = StatsGraphSamples - samples.Count;
@@ -150,6 +150,7 @@ public sealed partial class MainWindow
         foreach (UIElement child in canvas.Children)
         {
             var rect = (Rectangle)child;
+            rect.Fill = brush;
             int sampleIndex = i - offset;
             double val = sampleIndex >= 0 ? samples.ElementAt(sampleIndex) : 0;
             double bh = val <= 0 ? 0 : Math.Max(1, h * (val / max));
@@ -174,6 +175,7 @@ public sealed partial class MainWindow
         else
         {
             poly = (Polygon)canvas.Children[0];
+            poly.Fill = AccentBrush(0.55);
         }
 
         var pts = new PointCollection { new Windows.Foundation.Point(0, h) };

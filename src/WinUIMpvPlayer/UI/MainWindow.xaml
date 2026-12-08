@@ -108,7 +108,7 @@
                     <MenuFlyoutItem Text="设置... (Ctrl+,)" Click="SettingsButton_Click">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE713;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
-                    <MenuFlyoutItem Text="关于与开源许可" Click="OpenLicensesButton_Click">
+                    <MenuFlyoutItem Text="关于 FluentMPV" Click="OpenAboutButton_Click">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE946;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
                 </MenuFlyout>
@@ -135,128 +135,207 @@
 
 
         <!-- =================================================================== -->
-        <!-- Welcome · Stage layout (approved prototype A)                        -->
-        <!-- No card, no outline: the whole window is the drop target.           -->
+        <!-- Welcome B · Library Hero Layout (Prototype B)                       -->
+        <!-- Top full-bleed continue-watching hero + Recent 3-col + Right Sources -->
         <!-- =================================================================== -->
-        <Grid
+        <ScrollViewer
             x:Name="WelcomeOverlay"
             HorizontalAlignment="Stretch"
             VerticalAlignment="Stretch"
-            Background="{StaticResource FmWindowBrush}">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="*" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
-            </Grid.RowDefinitions>
-
-            <StackPanel
-                Grid.Row="0"
-                HorizontalAlignment="Center"
-                VerticalAlignment="Center"
-                Margin="24,56,24,16"
-                Spacing="12">
-                <Image
-                    x:Name="WelcomeBrandImage"
-                    Width="56"
-                    Height="56"
-                    Margin="0,0,0,8"
-                    HorizontalAlignment="Center"
-                    Tapped="WelcomeBrandImage_Tapped" />
-                <TextBlock
-                    Style="{StaticResource FmTitleText}"
-                    HorizontalAlignment="Center"
-                    TextAlignment="Center"
-                    Text="拖入视频即可播放" />
-                <TextBlock
-                    Style="{StaticResource FmBodyText}"
-                    Foreground="{StaticResource FmMutedTextBrush}"
-                    HorizontalAlignment="Center"
-                    TextAlignment="Center"
-                    TextWrapping="Wrap"
-                    MaxWidth="520"
-                    Text="支持 MKV、MP4、WebM 与外挂字幕，也可以直接粘贴链接" />
-                <StackPanel
-                    Orientation="Horizontal"
-                    HorizontalAlignment="Center"
-                    Spacing="8"
-                    Margin="0,12,0,0">
-                    <Button
-                        Style="{StaticResource FmPrimaryButtonStyle}"
-                        AutomationProperties.Name="打开文件"
-                        Click="OpenFileButton_Click">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <FontIcon Glyph="&#xE8E5;" FontSize="16" />
-                            <TextBlock Text="打开文件" />
-                        </StackPanel>
-                    </Button>
-                    <Button
-                        Style="{StaticResource FmSecondaryButtonStyle}"
-                        AutomationProperties.Name="打开链接"
-                        Click="OpenUrlButton_Click">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <FontIcon Glyph="&#xE71B;" FontSize="16" />
-                            <TextBlock Text="打开链接" />
-                        </StackPanel>
-                    </Button>
-                    <Button
-                        x:Name="WelcomeLibraryButton"
-                        Style="{StaticResource FmSecondaryButtonStyle}"
-                        AutomationProperties.Name="网络媒体库"
-                        Click="OpenNetworkLibraryButton_Click">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <FontIcon Glyph="&#xE8CE;" FontSize="16" />
-                            <TextBlock Text="网络媒体库" />
-                        </StackPanel>
-                    </Button>
-                </StackPanel>
-                <TextBlock
-                    x:Name="InitStatusText"
-                    Style="{StaticResource FmCaptionText}"
-                    Foreground="#FFF87171"
-                    TextWrapping="Wrap"
-                    TextAlignment="Center"
-                    MaxWidth="520"
-                    Visibility="Collapsed" />
-            </StackPanel>
-
-            <!-- Continue watching: real decoded frames instead of a filename list -->
-            <Grid
-                x:Name="RecentHistorySection"
-                Grid.Row="1"
-                Margin="32,0,32,20"
-                RowSpacing="10"
-                Visibility="Collapsed">
+            VerticalScrollBarVisibility="Auto"
+            Background="{ThemeResource FmWindowBrush}">
+            <Grid>
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="380" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
-                <TextBlock Grid.Row="0" Style="{StaticResource FmBodyStrongText}" Text="继续观看" VerticalAlignment="Center" />
-                <Button
-                    Grid.Row="0"
-                    HorizontalAlignment="Right"
-                    Style="{StaticResource FmTextButtonStyle}"
-                    AutomationProperties.Name="清除观看记录"
-                    Click="ClearHistoryButton_Click"
-                    Content="清除记录" />
-                <Grid x:Name="WelcomeRecentGrid" Grid.Row="1" ColumnSpacing="16">
+
+                <!-- Hero Banner (Last watched backdrop or clean brand hero when empty) -->
+                <Grid Grid.Row="0" Background="#FF0D0F14">
+                    <Border x:Name="HeroBackdrop" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+                        <Border.Background>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                <GradientStop Color="#FF182236" Offset="0" />
+                                <GradientStop Color="#FF0E1118" Offset="0.6" />
+                                <GradientStop Color="#FF0A0B0D" Offset="1" />
+                            </LinearGradientBrush>
+                        </Border.Background>
+                    </Border>
+                    <!-- Left-to-right + bottom-to-top cinema vignette -->
+                    <Border IsHitTestVisible="False">
+                        <Border.Background>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                <GradientStop Color="#EB0A0B0D" Offset="0.0" />
+                                <GradientStop Color="#990A0B0D" Offset="0.46" />
+                                <GradientStop Color="#1A0A0B0D" Offset="0.82" />
+                                <GradientStop Color="#000A0B0D" Offset="1.0" />
+                            </LinearGradientBrush>
+                        </Border.Background>
+                    </Border>
+                    <Border x:Name="HeroBottomFade" IsHitTestVisible="False">
+                        <Border.Background>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                <GradientStop Color="#000A0B0D" Offset="0.45" />
+                                <GradientStop Color="#FF0A0B0D" Offset="1.0" />
+                            </LinearGradientBrush>
+                        </Border.Background>
+                    </Border>
+
+                    <!-- Hero Content (Bottom-Left) -->
+                    <StackPanel
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Bottom"
+                        Margin="40,56,40,28"
+                        MaxWidth="620"
+                        Spacing="10">
+                        <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                            <Image
+                                x:Name="WelcomeBrandImage"
+                                Width="28"
+                                Height="28"
+                                Tapped="WelcomeBrandImage_Tapped" />
+                            <TextBlock
+                                x:Name="HeroEyebrowText"
+                                Text="继续观看"
+                                FontSize="12"
+                                FontWeight="SemiBold"
+                                Foreground="#B8FFFFFF"
+                                VerticalAlignment="Center" />
+                        </StackPanel>
+
+                        <TextBlock
+                            x:Name="HeroTitleText"
+                            Text="FluentMPV"
+                            FontFamily="{StaticResource DisplayFont}"
+                            FontSize="42"
+                            FontWeight="Bold"
+                            Foreground="#F6FFFFFF"
+                            TextTrimming="CharacterEllipsis"
+                            MaxLines="2" />
+
+                        <TextBlock
+                            x:Name="HeroMetaText"
+                            Text="拖入视频文件或点击下方按钮开始播放，支持 MKV / MP4 / WebM / HDR"
+                            FontSize="14"
+                            Typography.NumeralAlignment="Tabular"
+                            Foreground="#B8FFFFFF"
+                            TextWrapping="Wrap" />
+
+                        <!-- Hero Progress Bar -->
+                        <Grid
+                            x:Name="HeroProgressTrack"
+                            Width="280"
+                            Height="4"
+                            HorizontalAlignment="Left"
+                            CornerRadius="2"
+                            Background="#38FFFFFF"
+                            Visibility="Collapsed">
+                            <Border
+                                x:Name="HeroProgressFill"
+                                HorizontalAlignment="Left"
+                                Width="0"
+                                CornerRadius="2"
+                                Background="{StaticResource FmAccentBrush}" />
+                        </Grid>
+
+                        <!-- Hero Action Buttons -->
+                        <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,6,0,0">
+                            <Button
+                                x:Name="HeroPrimaryBtn"
+                                Style="{StaticResource FmPrimaryButtonStyle}"
+                                AutomationProperties.Name="继续播放"
+                                Click="HeroPrimaryBtn_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon x:Name="HeroPrimaryIcon" Glyph="&#xE768;" FontSize="16" />
+                                    <TextBlock x:Name="HeroPrimaryLabel" Text="打开文件" />
+                                </StackPanel>
+                            </Button>
+
+                            <Button
+                                x:Name="HeroRestartBtn"
+                                Style="{StaticResource FmSecondaryButtonStyle}"
+                                AutomationProperties.Name="从头播放"
+                                Background="#26FFFFFF"
+                                Foreground="#F6FFFFFF"
+                                BorderBrush="#26FFFFFF"
+                                Visibility="Collapsed"
+                                Click="HeroRestartBtn_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon Glyph="&#xE72C;" FontSize="14" />
+                                    <TextBlock Text="从头播放" />
+                                </StackPanel>
+                            </Button>
+
+                            <Button
+                                x:Name="HeroOpenFileBtn"
+                                Style="{StaticResource FmSecondaryButtonStyle}"
+                                AutomationProperties.Name="打开本地视频"
+                                Background="#26FFFFFF"
+                                Foreground="#F6FFFFFF"
+                                BorderBrush="#26FFFFFF"
+                                Click="OpenFileButton_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon Glyph="&#xE8E5;" FontSize="14" />
+                                    <TextBlock Text="打开文件" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+
+                        <TextBlock
+                            x:Name="InitStatusText"
+                            FontSize="12"
+                            Foreground="#FFF87171"
+                            TextWrapping="Wrap"
+                            Visibility="Collapsed" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- Lower 2-Column Body: Recent History (Left) + Sources (Right) -->
+                <Grid Grid.Row="1" Padding="40,12,40,32" ColumnSpacing="32">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="280" />
                     </Grid.ColumnDefinitions>
+
+                    <!-- Left Column: Recent Playback Cards -->
+                    <Grid x:Name="RecentHistorySection" Grid.Column="0" RowSpacing="12">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <Grid Grid.Row="0">
+                            <TextBlock Style="{StaticResource FmBodyStrongText}" Text="最近播放" VerticalAlignment="Center" />
+                            <Button
+                                x:Name="ClearHistoryBtn"
+                                HorizontalAlignment="Right"
+                                Style="{StaticResource FmTextButtonStyle}"
+                                AutomationProperties.Name="清除观看记录"
+                                Click="ClearHistoryButton_Click"
+                                Content="清除记录" />
+                        </Grid>
+                        <Grid x:Name="WelcomeRecentGrid" Grid.Row="1" ColumnSpacing="14">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                        </Grid>
+                        <TextBlock
+                            x:Name="WelcomeRecentEmptyText"
+                            Grid.Row="1"
+                            Style="{StaticResource FmCaptionText}"
+                            Text="暂无历史播放记录，直接将视频拖入窗口即可观看。"
+                            Visibility="Collapsed" />
+                    </Grid>
+
+                    <!-- Right Column: Media Sources (Local / URL / Saved NAS & Emby) -->
+                    <StackPanel Grid.Column="1" Spacing="8">
+                        <TextBlock Style="{StaticResource FmBodyStrongText}" Text="来源" Margin="4,0,0,4" />
+                        <StackPanel x:Name="WelcomeSourcesList" Spacing="4" />
+                    </StackPanel>
                 </Grid>
             </Grid>
-
-            <!-- Keyboard hints + quiet links -->
-            <StackPanel
-                x:Name="WelcomeHints"
-                Grid.Row="2"
-                Orientation="Horizontal"
-                HorizontalAlignment="Center"
-                Spacing="16"
-                Margin="24,0,24,18" />
-        </Grid>
+        </ScrollViewer>
 
         <!-- Pure Audio Backdrop Card (when audio-only media is opened) -->
         <Grid
@@ -364,19 +443,20 @@
                 </StackPanel>
             </Grid>
 
-            <!-- Right Auxiliary Pills (Pin · Media Info · Chapters) left of native Win11 Snap Layouts caption buttons -->
+            <!-- Right Auxiliary Pills (Pin & Info moved to right-click menu; keep Chapters pill clean) -->
             <StackPanel
                 x:Name="TopUtilityPills"
                 Orientation="Horizontal"
                 Spacing="6"
                 HorizontalAlignment="Right"
                 VerticalAlignment="Top"
-                Margin="0,9,146,0"
+                Margin="0,5,144,0"
                 PointerEntered="Osc_PointerEntered"
                 PointerExited="Osc_PointerExited">
                 <Button
                     x:Name="AlwaysOnTopPillBtn"
                     Style="{StaticResource LumenHeaderPillStyle}"
+                    Visibility="Collapsed"
                     AutomationProperties.Name="窗口置顶"
                     Click="PinButton_Click"
                     ToolTipService.ToolTip="窗口置顶">
@@ -389,6 +469,7 @@
                 <Button
                     x:Name="InfoPillBtn"
                     Style="{StaticResource LumenHeaderPillStyle}"
+                    Visibility="Collapsed"
                     AutomationProperties.Name="播放信息"
                     Padding="8,5"
                     MinWidth="30"
@@ -410,19 +491,41 @@
                 </Button>
             </StackPanel>
 
-            <!-- Welcome-only: a single quiet settings entry instead of playback pills -->
-            <Button
-                x:Name="WelcomeSettingsButton"
-                Style="{StaticResource OscIconButtonStyle}"
+            <!-- Welcome-only: aligned flush with Win11 32px native caption buttons -->
+            <StackPanel
+                x:Name="WelcomeTitleActions"
+                Orientation="Horizontal"
+                Spacing="2"
                 HorizontalAlignment="Right"
                 VerticalAlignment="Top"
-                Margin="0,8,146,0"
-                Visibility="Collapsed"
-                AutomationProperties.Name="设置"
-                ToolTipService.ToolTip="设置 (Ctrl+,)"
-                Click="SettingsButton_Click">
-                <FontIcon Glyph="&#xE713;" FontSize="16" Foreground="{StaticResource FmMutedTextBrush}" />
-            </Button>
+                Height="32"
+                Margin="0,0,140,0"
+                Visibility="Collapsed">
+                <Button
+                    x:Name="WelcomeAboutButton"
+                    Style="{StaticResource OscIconButtonStyle}"
+                    Width="36"
+                    Height="32"
+                    Padding="0"
+                    CornerRadius="6"
+                    AutomationProperties.Name="关于 FluentMPV"
+                    ToolTipService.ToolTip="关于 FluentMPV"
+                    Click="OpenAboutButton_Click">
+                    <FontIcon Glyph="&#xE946;" FontSize="14" Foreground="#CCFFFFFF" />
+                </Button>
+                <Button
+                    x:Name="WelcomeSettingsButton"
+                    Style="{StaticResource OscIconButtonStyle}"
+                    Width="36"
+                    Height="32"
+                    Padding="0"
+                    CornerRadius="6"
+                    AutomationProperties.Name="设置"
+                    ToolTipService.ToolTip="设置 (Ctrl+,)"
+                    Click="SettingsButton_Click">
+                    <FontIcon Glyph="&#xE713;" FontSize="14" Foreground="#CCFFFFFF" />
+                </Button>
+            </StackPanel>
         </Grid>
 
         <!-- =================================================================== -->
@@ -763,17 +866,42 @@
             </StackPanel>
         </Border>
 
-        <!-- Dedicated CompactOverlay Picture-in-Picture Minimal HUD (safe below Win11 CompactOverlay return button) -->
+        <!-- Dedicated CompactOverlay Picture-in-Picture Minimal HUD with 1-Click Return -->
         <Grid
             x:Name="PipOverlay"
             HorizontalAlignment="Stretch"
             VerticalAlignment="Stretch"
             Visibility="Collapsed"
             Opacity="0"
-            Background="Transparent">
+            Background="Transparent"
+            PointerEntered="Osc_PointerEntered"
+            PointerExited="Osc_PointerExited"
+            DoubleTapped="PipOverlay_DoubleTapped">
             <Grid.OpacityTransition>
                 <ScalarTransition Duration="0:0:0.18" />
             </Grid.OpacityTransition>
+
+            <!-- Top-left 1-click Exit PiP / Return to Main Window button (clear of Win11 top-right caption buttons) -->
+            <Button
+                HorizontalAlignment="Left"
+                VerticalAlignment="Top"
+                Margin="10,10,0,0"
+                Padding="10,6"
+                CornerRadius="8"
+                Background="{StaticResource OscAcrylicBrush}"
+                BorderBrush="{StaticResource GlassBorderBrush}"
+                BorderThickness="1"
+                Foreground="#F6FFFFFF"
+                AutomationProperties.Name="退出画中画并返回主窗口"
+                ToolTipService.ToolTip="返回主窗口 (P / Esc / 双击)"
+                Click="PipButton_Click"
+                PointerEntered="Osc_PointerEntered"
+                PointerExited="Osc_PointerExited">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <FontIcon Glyph="&#xE73F;" FontSize="12" />
+                    <TextBlock Text="返回窗口" FontSize="12" FontWeight="SemiBold" />
+                </StackPanel>
+            </Button>
 
             <StackPanel
                 Orientation="Horizontal"
@@ -802,23 +930,23 @@
                 PointerExited="Osc_PointerExited"
                 PointerPressed="PipSeekHost_PointerPressed">
                 <Border VerticalAlignment="Bottom" Height="4" Background="#48FFFFFF">
-                    <Border x:Name="PipSeekFill" HorizontalAlignment="Left" Width="0" Background="#FFFFFFFF" />
+                    <Border x:Name="PipSeekFill" HorizontalAlignment="Left" Width="0" Background="{StaticResource FmAccentBrush}" />
                 </Border>
             </Grid>
         </Grid>
 
         <!-- =================================================================== -->
-        <!-- Playback info (Stats for nerds) · modern glass · press I · draggable -->
+        <!-- Playback info (Stats for nerds) · Bold headers · Frosted Glass      -->
         <!-- =================================================================== -->
         <Border
             x:Name="StatsForNerdsOverlay"
             HorizontalAlignment="Left"
             VerticalAlignment="Top"
-            Margin="16,100,0,0"
+            Margin="16,64,0,0"
             Padding="14,12,40,12"
             CornerRadius="10"
             Background="{StaticResource StatsGlassBrush}"
-            BorderBrush="{StaticResource FmLineBrush}"
+            BorderBrush="{StaticResource GlassBorderBrush}"
             BorderThickness="1"
             Visibility="Collapsed"
             PointerEntered="Osc_PointerEntered"
@@ -831,14 +959,15 @@
                 <Style x:Key="StatKey" TargetType="TextBlock">
                     <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
                     <Setter Property="FontSize" Value="13" />
-                    <Setter Property="Foreground" Value="{StaticResource FmMutedTextBrush}" />
+                    <Setter Property="FontWeight" Value="Bold" />
+                    <Setter Property="Foreground" Value="#D9FFFFFF" />
                     <Setter Property="HorizontalAlignment" Value="Right" />
                     <Setter Property="VerticalAlignment" Value="Center" />
                 </Style>
                 <Style x:Key="StatVal" TargetType="TextBlock">
                     <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
                     <Setter Property="FontSize" Value="13" />
-                    <Setter Property="Foreground" Value="{StaticResource FmTextBrush}" />
+                    <Setter Property="Foreground" Value="#F4FFFFFF" />
                     <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
                     <Setter Property="TextTrimming" Value="CharacterEllipsis" />
                     <Setter Property="MaxWidth" Value="440" />
@@ -1486,14 +1615,43 @@
 
                     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0,0,8,0">
                         <StackPanel Spacing="14">
-                            <TextBlock Text="播放与体验" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
+                            <!-- Appearance: Day / Night / System + Custom Accent Color -->
+                            <TextBlock Text="外观与主题" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource FmMutedTextBrush}" />
+                            <ComboBox x:Name="SetThemeModeCombo" Header="主题模式 (Day / Night)" HorizontalAlignment="Stretch" SelectionChanged="SettingsThemeMode_Changed">
+                                <ComboBoxItem Content="跟随系统 (默认)" Tag="system" />
+                                <ComboBoxItem Content="深色模式 (Night)" Tag="dark" />
+                                <ComboBoxItem Content="浅色模式 (Day)" Tag="light" />
+                            </ComboBox>
+
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="自定义强调色" FontSize="12" Foreground="{ThemeResource FmMutedTextBrush}" />
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <Button Width="28" Height="28" CornerRadius="14" Padding="0" Background="#FFFFB547" BorderBrush="#40FFFFFF" BorderThickness="2" Tag="#FFFFB547" Click="AccentPreset_Click" ToolTipService.ToolTip="琥珀 (#FFB547)" />
+                                    <Button Width="28" Height="28" CornerRadius="14" Padding="0" Background="#FFFFFFFF" BorderBrush="#40888888" BorderThickness="2" Tag="#FFFFFFFF" Click="AccentPreset_Click" ToolTipService.ToolTip="单色白 (#FFFFFF)" />
+                                    <Button Width="28" Height="28" CornerRadius="14" Padding="0" Background="#FF60CDFF" BorderBrush="#40FFFFFF" BorderThickness="2" Tag="#FF60CDFF" Click="AccentPreset_Click" ToolTipService.ToolTip="Win11 蓝 (#60CDFF)" />
+                                    <Button Width="28" Height="28" CornerRadius="14" Padding="0" Background="#FF5EE6B5" BorderBrush="#40FFFFFF" BorderThickness="2" Tag="#FF5EE6B5" Click="AccentPreset_Click" ToolTipService.ToolTip="薄荷绿 (#5EE6B5)" />
+                                    <Button Width="28" Height="28" CornerRadius="14" Padding="0" Background="#FFB4A0FF" BorderBrush="#40FFFFFF" BorderThickness="2" Tag="#FFB4A0FF" Click="AccentPreset_Click" ToolTipService.ToolTip="紫罗兰 (#B4A0FF)" />
+                                    <Button Width="28" Height="28" CornerRadius="14" Padding="0" Background="#FFF87171" BorderBrush="#40FFFFFF" BorderThickness="2" Tag="#FFF87171" Click="AccentPreset_Click" ToolTipService.ToolTip="珊瑚红 (#F87171)" />
+                                </StackPanel>
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="SetCustomAccentBox" Grid.Column="0" PlaceholderText="输入十六进制色值，如 #FFB547" />
+                                    <Button Grid.Column="1" Style="{StaticResource FmSecondaryButtonStyle}" Content="应用色值" Click="ApplyCustomAccent_Click" />
+                                </Grid>
+                            </StackPanel>
+
+                            <Border Height="1" Background="{ThemeResource FmLineBrush}" Margin="0,4" />
+                            <TextBlock Text="播放与体验" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource FmMutedTextBrush}" />
                             <ToggleSwitch x:Name="SetAutoResumeToggle" Header="自动记忆并恢复上次观看进度" Toggled="SettingsToggle_Changed" />
                             <ToggleSwitch x:Name="SetAutoFolderToggle" Header="自动将同目录剧集加入播放队列" Toggled="SettingsToggle_Changed" />
                             <ToggleSwitch x:Name="SetSingleInstanceToggle" Header="单实例窗口复用" Toggled="SettingsToggle_Changed" />
                             <ToggleSwitch x:Name="SetThumbnailsToggle" Header="进度条悬停实时画面缩略图预览" Toggled="SettingsToggle_Changed" />
 
-                            <Border Height="1" Background="#1AFFFFFF" Margin="0,4" />
-                            <TextBlock Text="字幕字体" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
+                            <Border Height="1" Background="{ThemeResource FmLineBrush}" Margin="0,4" />
+                            <TextBlock Text="字幕字体" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource FmMutedTextBrush}" />
                             <ComboBox x:Name="SetSubFontCombo" Header="首选字幕字体" HorizontalAlignment="Stretch" SelectionChanged="SettingsSubFont_Changed">
                                 <ComboBoxItem Content="Microsoft YaHei UI" Tag="Microsoft YaHei UI" />
                                 <ComboBoxItem Content="Segoe UI" Tag="Segoe UI" />
@@ -1503,8 +1661,8 @@
                             </ComboBox>
 
                             <StackPanel x:Name="SetPluginSection" Spacing="6">
-                                <Border Height="1" Background="#1AFFFFFF" Margin="0,4" />
-                                <TextBlock Text="可选本地字幕生成 CLI" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
+                                <Border Height="1" Background="{ThemeResource FmLineBrush}" Margin="0,4" />
+                                <TextBlock Text="可选本地字幕生成 CLI" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource FmMutedTextBrush}" />
                                 <TextBox
                                     x:Name="SetSubPluginCommandBox"
                                     Header="外部 CLI 命令模板"
@@ -1512,20 +1670,8 @@
                                     TextChanged="SettingsSubPlugin_TextChanged" />
                             </StackPanel>
 
-                            <Border Height="1" Background="#1AFFFFFF" Margin="0,4" />
-                            <TextBlock Text="关于、隐私与开源合规" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource SubtleTextBrush}" />
-                            <Border Padding="12" CornerRadius="8" Background="#14FFFFFF">
-                                <StackPanel Spacing="8">
-                                    <TextBlock Text="FluentMPV · 无广告 · 不收集任何数据" FontSize="12" FontWeight="SemiBold" Foreground="#F4FFFFFF" />
-                                    <TextBlock Text="基于 WinUI 3 + SwapChainPanel + 动态链接 libmpv 构建。所有历史记录与偏好仅保存在本地设备。" FontSize="12" Foreground="#AAFFFFFF" TextWrapping="Wrap" />
-                                    <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">
-                                        <Button Style="{StaticResource LumenOptionPillStyle}" Width="168" Click="OpenLicensesButton_Click" Content="开源致谢与 LGPL 声明" />
-                                        <Button x:Name="CheckUpdatesBtn" Style="{StaticResource LumenOptionPillStyle}" Width="120" Click="CheckUpdatesButton_Click" Content="检查更新" />
-                                        <Button x:Name="OpenReleasePageBtn" Content="前往下载" Click="OpenReleasePageButton_Click" Background="#FFFFFFFF" Foreground="#FF050609" CornerRadius="8" Padding="12,5" Visibility="Collapsed" />
-                                    </StackPanel>
-                                    <TextBlock x:Name="UpdateStatusText" Text="" FontSize="12" Foreground="#88FFFFFF" TextWrapping="Wrap" Visibility="Collapsed" />
-                                </StackPanel>
-                            </Border>
+                            <Border Height="1" Background="{ThemeResource FmLineBrush}" Margin="0,4" />
+                            <Button Style="{StaticResource FmSecondaryButtonStyle}" HorizontalAlignment="Stretch" Content="关于 FluentMPV、版本与检查更新 →" Click="OpenAboutButton_Click" />
                         </StackPanel>
                     </ScrollViewer>
 
@@ -1535,10 +1681,65 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <Button Grid.Column="0" Style="{StaticResource LumenOptionPillStyle}" Width="110" Content="恢复默认" Click="ResetSettingsButton_Click" />
-                        <Button Grid.Column="2" Content="完成" Background="#FFFFFFFF" Foreground="#FF050609" FontWeight="SemiBold" Click="CloseSettingsButton_Click" CornerRadius="8" Padding="22,7" />
+                        <Button Grid.Column="0" Style="{StaticResource FmSecondaryButtonStyle}" Content="恢复默认" Click="ResetSettingsButton_Click" />
+                        <Button Grid.Column="2" Style="{StaticResource FmPrimaryButtonStyle}" Content="完成" Click="CloseSettingsButton_Click" />
                     </Grid>
                 </Grid>
+            </Border>
+        </Grid>
+
+        <!-- Standalone About & Updates Modal -->
+        <Grid
+            x:Name="AboutOverlay"
+            HorizontalAlignment="Stretch"
+            VerticalAlignment="Stretch"
+            Background="#9905060A"
+            Visibility="Collapsed"
+            PointerEntered="Osc_PointerEntered"
+            PointerExited="Osc_PointerExited">
+            <Border
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Width="480"
+                Padding="26,22"
+                CornerRadius="12"
+                Background="{ThemeResource DrawerAcrylicBrush}"
+                BorderBrush="{ThemeResource FmLineBrush}"
+                BorderThickness="1">
+                <StackPanel Spacing="16">
+                    <Grid>
+                        <TextBlock Text="关于 FluentMPV" Style="{StaticResource FmSubtitleText}" VerticalAlignment="Center" />
+                        <Button HorizontalAlignment="Right" Style="{StaticResource OscIconButtonStyle}" AutomationProperties.Name="关闭关于页面" Click="CloseAboutButton_Click" MinWidth="30" MinHeight="30" Padding="4">
+                            <FontIcon Glyph="&#xE711;" FontSize="12" Foreground="{ThemeResource FmMutedTextBrush}" />
+                        </Button>
+                    </Grid>
+
+                    <StackPanel Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
+                        <Image x:Name="AboutBrandImage" Width="56" Height="56" />
+                        <StackPanel Spacing="4" VerticalAlignment="Center">
+                            <TextBlock Text="FluentMPV" Style="{StaticResource FmSubtitleText}" />
+                            <TextBlock x:Name="AboutVersionText" Text="版本 1.5.0 · Windows 11 原生版 (x64)" Style="{StaticResource FmCaptionText}" />
+                            <TextBlock Text="100% 免费无广告 · 零遥测 · 严格本地存储" Style="{StaticResource FmCaptionText}" />
+                        </StackPanel>
+                    </StackPanel>
+
+                    <Border Padding="14,12" CornerRadius="8" Background="{ThemeResource FmSurfaceBrush}" BorderBrush="{ThemeResource FmLineBrush}" BorderThickness="1">
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="内核与架构" Style="{StaticResource FmBodyStrongText}" />
+                            <TextBlock Text="基于 WinUI 3 (Windows App SDK) + Direct3D 11 SwapChainPanel + 动态链接 libmpv 构建，支持 D3D11VA 4K HDR 硬件加速解码。" Style="{StaticResource FmCaptionText}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
+                    <StackPanel Spacing="8">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="CheckUpdatesBtn" Style="{StaticResource FmPrimaryButtonStyle}" Click="CheckUpdatesButton_Click" Content="检查更新" />
+                            <Button x:Name="OpenReleasePageBtn" Style="{StaticResource FmSecondaryButtonStyle}" Content="前往下载" Click="OpenReleasePageButton_Click" Visibility="Collapsed" />
+                            <Button Style="{StaticResource FmSecondaryButtonStyle}" Click="OpenDefaultAppsButton_Click" Content="设为默认播放器" />
+                            <Button Style="{StaticResource FmSecondaryButtonStyle}" Click="OpenLicensesButton_Click" Content="开源许可" />
+                        </StackPanel>
+                        <TextBlock x:Name="UpdateStatusText" Text="" Style="{StaticResource FmCaptionText}" TextWrapping="Wrap" Visibility="Collapsed" />
+                    </StackPanel>
+                </StackPanel>
             </Border>
         </Grid>
 

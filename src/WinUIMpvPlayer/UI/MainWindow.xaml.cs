@@ -256,6 +256,8 @@ public sealed partial class MainWindow : Window
                 _appWindow.SetIcon(iconPath);
             }
 
+            _appWindow.Changed += AppWindow_Changed;
+
             if (AppWindowTitleBar.IsCustomizationSupported())
             {
                 var tb = _appWindow.TitleBar;
@@ -268,6 +270,32 @@ public sealed partial class MainWindow : Window
                 tb.ButtonInactiveForegroundColor = Windows.UI.Color.FromArgb(130, 255, 255, 255);
             }
         }
+    }
+
+    private void AppWindow_Changed(AppWindow sender, AppWindowChangedEventArgs args)
+    {
+        if (!args.DidPresenterChange) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            var kind = sender.Presenter.Kind;
+            if (_isPipMode && kind != AppWindowPresenterKind.CompactOverlay)
+            {
+                _isPipMode = false;
+                PipIcon.Glyph = "\uE8A7";
+                PipOverlay.Visibility = Visibility.Collapsed;
+                double scale = RootGrid.XamlRoot?.RasterizationScale ?? SystemIntegration.GetDpiScale(_hwnd);
+                sender.Resize(new SizeInt32((int)Math.Round(1360 * scale), (int)Math.Round(820 * scale)));
+                UpdateWindowDragRectangles();
+                ShowChrome();
+            }
+            if (_isFullscreen && kind != AppWindowPresenterKind.FullScreen)
+            {
+                _isFullscreen = false;
+                FullscreenIcon.Glyph = "\uE740";
+                TopUtilityPills.Margin = new Thickness(0, 5, 144, 0);
+                UpdateWindowDragRectangles();
+            }
+        });
     }
 
     /// <summary>
@@ -394,8 +422,14 @@ public sealed partial class MainWindow : Window
             InitStatusText.Visibility = Visibility.Visible;
         }
 
-        BuildWelcomeHints();
         VideoView.AmbientSamplingEnabled = false;
+        ApplyThemeMode(_settingsStore.Current.ThemeMode, save: false);
+        ApplyAccentColor(_settingsStore.Current.AccentColor, save: false);
+        var ver = typeof(MainWindow).Assembly.GetName().Version;
+        if (ver != null)
+        {
+            AboutVersionText.Text = $"版本 {ver.Major}.{ver.Minor}.{ver.Build} · Windows 11 原生版 (x64)";
+        }
 
         if (_initialFiles.Length > 0)
         {
@@ -451,6 +485,7 @@ public sealed partial class MainWindow : Window
             var bmp = new BitmapImage();
             await bmp.SetSourceAsync(fs.AsRandomAccessStream());
             WelcomeBrandImage.Source = bmp;
+            AboutBrandImage.Source = bmp;
         }
         catch (Exception ex)
         {
@@ -1514,6 +1549,7 @@ public sealed partial class MainWindow : Window
         _isDrawerOpen ||
         _settingsStore.Current.PinControls ||
         SettingsOverlay.Visibility == Visibility.Visible ||
+        AboutOverlay.Visibility == Visibility.Visible ||
         LicensesOverlay.Visibility == Visibility.Visible ||
         NetworkLibraryOverlay.Visibility == Visibility.Visible;
 
@@ -1523,6 +1559,7 @@ public sealed partial class MainWindow : Window
                        _isDrawerOpen ||
                        _settingsStore.Current.PinControls ||
                        SettingsOverlay.Visibility == Visibility.Visible ||
+                       AboutOverlay.Visibility == Visibility.Visible ||
                        LicensesOverlay.Visibility == Visibility.Visible ||
                        NetworkLibraryOverlay.Visibility == Visibility.Visible;
         _oscController.SetDrawerOpen(anyOpen, _engine.HasMedia, _engine.IsPaused);
@@ -2004,6 +2041,10 @@ public sealed partial class MainWindow : Window
                 {
                     CloseLicensesOverlay();
                 }
+                else if (AboutOverlay.Visibility == Visibility.Visible)
+                {
+                    CloseAboutOverlay();
+                }
                 else if (NetworkLibraryOverlay.Visibility == Visibility.Visible)
                 {
                     CloseNetworkLibraryOverlay();
@@ -2312,6 +2353,15 @@ public sealed partial class MainWindow : Window
 
     // --- CompactOverlay PiP, Always-On-Top & Fullscreen (§4.2 & §4.3) ---
     private void PipButton_Click(object sender, RoutedEventArgs e) => TogglePipMode();
+
+    private void PipOverlay_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        if (_isPipMode)
+        {
+            TogglePipMode();
+            e.Handled = true;
+        }
+    }
 
     private void TogglePipMode()
     {
@@ -3452,6 +3502,14 @@ public sealed partial class MainWindow : Window
             UpdateOptionPillHighlight(PopAspect169, !_isWidescreen239);
             UpdateOptionPillHighlight(PopAspect239, _isWidescreen239);
 
+            SetThemeModeCombo.SelectedIndex = s.ThemeMode switch
+            {
+                "dark" => 1,
+                "light" => 2,
+                _ => 0
+            };
+            SetCustomAccentBox.Text = s.AccentColor;
+
             SyncSpeedPills(1.0);
             SyncPinControlsPill();
         }
@@ -3460,6 +3518,154 @@ public sealed partial class MainWindow : Window
             _isUpdatingSettingsUi = false;
             _isUpdatingVideoControls = false;
         }
+    }
+
+    private void SettingsThemeMode_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_isConstructed || _isUpdatingSettingsUi) return;
+        if (SetThemeModeCombo.SelectedItem is ComboBoxItem item && item.Tag is string mode)
+        {
+            ApplyThemeMode(mode, save: true);
+        }
+    }
+
+    private void ApplyThemeMode(string mode, bool save)
+    {
+        RootGrid.RequestedTheme = mode switch
+        {
+            "dark" => ElementTheme.Dark,
+            "light" => ElementTheme.Light,
+            _ => ElementTheme.Default
+        };
+
+        if (save)
+        {
+            _settingsStore.Current.ThemeMode = mode;
+            _settingsStore.Save();
+        }
+
+        UpdateTitleBarThemeColors();
+    }
+
+    private void UpdateTitleBarThemeColors()
+    {
+        bool isLightSurface = WelcomeOverlay.Visibility == Visibility.Visible &&
+                              RootGrid.ActualTheme == ElementTheme.Light;
+
+        var bottomColor = isLightSurface
+            ? Windows.UI.Color.FromArgb(255, 244, 245, 248)
+            : Windows.UI.Color.FromArgb(255, 10, 11, 13);
+        HeroBottomFade.Background = new LinearGradientBrush
+        {
+            StartPoint = new Windows.Foundation.Point(0, 0),
+            EndPoint = new Windows.Foundation.Point(0, 1),
+            GradientStops =
+            {
+                new GradientStop { Color = Windows.UI.Color.FromArgb(0, bottomColor.R, bottomColor.G, bottomColor.B), Offset = 0.45 },
+                new GradientStop { Color = bottomColor, Offset = 1.0 }
+            }
+        };
+
+        if (_appWindow != null && AppWindowTitleBar.IsCustomizationSupported())
+        {
+            var tb = _appWindow.TitleBar;
+            // Hero banner top is always dark cinema backdrop, so keep crisp light caption buttons on hero/video
+            tb.ButtonForegroundColor = Windows.UI.Color.FromArgb(236, 255, 255, 255);
+            tb.ButtonHoverBackgroundColor = Windows.UI.Color.FromArgb(36, 255, 255, 255);
+        }
+    }
+
+    private void AccentPreset_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is string hex)
+        {
+            SetCustomAccentBox.Text = hex;
+            ApplyAccentColor(hex, save: true);
+            ShowOsd("\uE790", $"强调色已更新为 {hex}");
+        }
+    }
+
+    private void ApplyCustomAccent_Click(object sender, RoutedEventArgs e)
+    {
+        var raw = (SetCustomAccentBox.Text ?? string.Empty).Trim();
+        if (!raw.StartsWith('#')) raw = "#" + raw;
+        if (TryParseHexColor(raw, out _))
+        {
+            ApplyAccentColor(raw, save: true);
+            ShowOsd("\uE790", $"强调色已更新为 {raw.ToUpperInvariant()}");
+        }
+        else
+        {
+            ShowOsd("\uE783", "请输入有效色值，例如 #FFB547");
+        }
+    }
+
+    private void ApplyAccentColor(string hex, bool save)
+    {
+        if (!TryParseHexColor(hex, out var color)) return;
+
+        // Luminance check for crisp readable foreground text on accent buttons
+        double lum = (0.299 * color.R + 0.587 * color.G + 0.114 * color.B) / 255.0;
+        var fgColor = lum > 0.58
+            ? Windows.UI.Color.FromArgb(255, 20, 16, 10)
+            : Windows.UI.Color.FromArgb(255, 255, 255, 255);
+
+        if (Application.Current.Resources["FmAccentBrush"] is SolidColorBrush accentBrush)
+        {
+            accentBrush.Color = color;
+        }
+        if (Application.Current.Resources["FmAccentForegroundBrush"] is SolidColorBrush fgBrush)
+        {
+            fgBrush.Color = fgColor;
+        }
+
+        if (save)
+        {
+            _settingsStore.Current.AccentColor = $"#{color.A:X2}{color.R:X2}{color.G:X2}{color.B:X2}";
+            _settingsStore.Save();
+        }
+    }
+
+    private static bool TryParseHexColor(string? hex, out Windows.UI.Color color)
+    {
+        color = Windows.UI.Color.FromArgb(255, 255, 181, 71);
+        if (string.IsNullOrWhiteSpace(hex)) return false;
+        var s = hex.Trim().TrimStart('#');
+        if (s.Length == 6 &&
+            byte.TryParse(s[0..2], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte r) &&
+            byte.TryParse(s[2..4], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte g) &&
+            byte.TryParse(s[4..6], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte b))
+        {
+            color = Windows.UI.Color.FromArgb(255, r, g, b);
+            return true;
+        }
+        if (s.Length == 8 &&
+            byte.TryParse(s[0..2], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte a) &&
+            byte.TryParse(s[2..4], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte r2) &&
+            byte.TryParse(s[4..6], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte g2) &&
+            byte.TryParse(s[6..8], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte b2))
+        {
+            color = Windows.UI.Color.FromArgb(a, r2, g2, b2);
+            return true;
+        }
+        return false;
+    }
+
+    private void OpenAboutButton_Click(object sender, RoutedEventArgs e)
+    {
+        CloseActivePopover();
+        SettingsOverlay.Visibility = Visibility.Collapsed;
+        AboutOverlay.Visibility = Visibility.Visible;
+        ShowChrome(keepVisible: true);
+    }
+
+    private void CloseAboutButton_Click(object sender, RoutedEventArgs e) => CloseAboutOverlay();
+
+    private void CloseAboutOverlay()
+    {
+        AboutOverlay.Visibility = Visibility.Collapsed;
+        SyncOverlayLockWithController();
+        ResetAutoHideTimer();
     }
 
     private void SettingsButton_Click(object sender, RoutedEventArgs e)
@@ -3536,6 +3742,8 @@ public sealed partial class MainWindow : Window
     {
         _settingsStore.ResetToDefaults();
         SyncUiFromSettings();
+        ApplyThemeMode(_settingsStore.Current.ThemeMode, save: false);
+        ApplyAccentColor(_settingsStore.Current.AccentColor, save: false);
         _engine.ApplyPersistedSettings(_settingsStore.Current);
         UpdateAmbientGlowState();
         ShowOsd("\uE777", "已恢复默认设置");

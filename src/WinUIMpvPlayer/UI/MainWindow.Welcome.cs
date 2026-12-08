@@ -11,8 +11,8 @@ using DispatcherQueueTimer = Microsoft.UI.Dispatching.DispatcherQueueTimer;
 namespace WinUIMpvPlayer.UI;
 
 /// <summary>
-/// Welcome screen · "Stage" layout (approved prototype A):
-/// title + primary actions, continue-watching row with real decoded frames, keyboard hints.
+/// Welcome B · Library Hero Layout (Prototype B):
+/// Full-bleed continue-watching hero banner + 3-column recent thumbnails + right-hand media sources.
 /// </summary>
 public sealed partial class MainWindow
 {
@@ -26,79 +26,19 @@ public sealed partial class MainWindow
     private SeekbarThumbnailService? _welcomeThumbs;
     private string? _welcomeThumbPendingPath;
     private Border? _welcomeThumbPendingTarget;
+    private WatchHistoryEntry? _heroEntry;
 
     private void SetWelcomeVisible(bool visible)
     {
         WelcomeOverlay.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-        WelcomeSettingsButton.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        WelcomeTitleActions.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         TopUtilityPills.Visibility = visible ? Visibility.Collapsed : Visibility.Visible;
         if (!visible)
         {
             StopWelcomeThumbnails();
         }
+        UpdateTitleBarThemeColors();
     }
-
-    private void BuildWelcomeHints()
-    {
-        WelcomeHints.Children.Clear();
-        var items = new (string[] Keys, string Label)[]
-        {
-            (new[] { "Space" }, "播放/暂停"),
-            (new[] { "←", "→" }, "快退/快进"),
-            (new[] { "S" }, "字幕"),
-            (new[] { "I" }, "播放信息"),
-            (new[] { "F" }, "全屏")
-        };
-
-        foreach (var (keys, label) in items)
-        {
-            var group = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-            foreach (var k in keys)
-            {
-                group.Children.Add(CreateKeycap(k));
-            }
-            group.Children.Add(new TextBlock
-            {
-                Text = label,
-                Style = (Style)Application.Current.Resources["FmCaptionText"],
-                Foreground = (Brush)Application.Current.Resources["FmFaintTextBrush"],
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            WelcomeHints.Children.Add(group);
-        }
-
-        WelcomeHints.Children.Add(new TextBlock
-        {
-            Text = "·",
-            Style = (Style)Application.Current.Resources["FmCaptionText"],
-            Foreground = (Brush)Application.Current.Resources["FmFaintTextBrush"],
-            VerticalAlignment = VerticalAlignment.Center
-        });
-
-        var defaultBtn = new Button { Content = "设为默认播放器", Style = (Style)Application.Current.Resources["FmTextButtonStyle"], Padding = new Thickness(6, 2, 6, 2) };
-        defaultBtn.Click += OpenDefaultAppsButton_Click;
-        var licenseBtn = new Button { Content = "开源许可", Style = (Style)Application.Current.Resources["FmTextButtonStyle"], Padding = new Thickness(6, 2, 6, 2) };
-        licenseBtn.Click += OpenLicensesButton_Click;
-        WelcomeHints.Children.Add(defaultBtn);
-        WelcomeHints.Children.Add(licenseBtn);
-    }
-
-    private static Border CreateKeycap(string key) => new()
-    {
-        Background = (Brush)Application.Current.Resources["FmSurfaceBrush"],
-        BorderBrush = (Brush)Application.Current.Resources["FmLineBrush"],
-        BorderThickness = new Thickness(0, 0, 0, 1),
-        CornerRadius = new CornerRadius(4),
-        Padding = new Thickness(6, 1, 6, 1),
-        VerticalAlignment = VerticalAlignment.Center,
-        Child = new TextBlock
-        {
-            Text = key,
-            FontFamily = (FontFamily)Application.Current.Resources["MonoFont"],
-            FontSize = 12,
-            Foreground = (Brush)Application.Current.Resources["FmMutedTextBrush"]
-        }
-    };
 
     private void RefreshRecentHistory()
     {
@@ -106,11 +46,16 @@ public sealed partial class MainWindow
         WelcomeRecentGrid.Children.Clear();
 
         var recent = _history.GetRecent(4);
-        RecentHistorySection.Visibility = recent.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _heroEntry = recent.Count > 0 ? recent[0] : null;
+        UpdateHeroBanner(_heroEntry);
 
-        for (int i = 0; i < recent.Count; i++)
+        var gridItems = recent.Count > 1 ? recent.Skip(1).Take(3).ToList() : new List<WatchHistoryEntry>();
+        ClearHistoryBtn.Visibility = recent.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        WelcomeRecentEmptyText.Visibility = recent.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        for (int i = 0; i < gridItems.Count; i++)
         {
-            var entry = recent[i];
+            var entry = gridItems[i];
             var card = BuildRecentCard(entry, out var thumb);
             Grid.SetColumn(card, i);
             WelcomeRecentGrid.Children.Add(card);
@@ -122,7 +67,176 @@ public sealed partial class MainWindow
             }
         }
 
+        RebuildWelcomeSourcesList();
         RequestNextWelcomeThumbnail();
+    }
+
+    private void UpdateHeroBanner(WatchHistoryEntry? entry)
+    {
+        // Reset default hero gradient
+        HeroBackdrop.Background = new LinearGradientBrush
+        {
+            StartPoint = new Windows.Foundation.Point(0, 0),
+            EndPoint = new Windows.Foundation.Point(1, 1),
+            GradientStops =
+            {
+                new GradientStop { Color = Windows.UI.Color.FromArgb(255, 24, 34, 54), Offset = 0 },
+                new GradientStop { Color = Windows.UI.Color.FromArgb(255, 14, 17, 24), Offset = 0.6 },
+                new GradientStop { Color = Windows.UI.Color.FromArgb(255, 10, 11, 13), Offset = 1 }
+            }
+        };
+
+        if (entry == null)
+        {
+            HeroEyebrowText.Text = "WINDOWS 11 原生影院播放器";
+            HeroTitleText.Text = "FluentMPV";
+            HeroMetaText.Text = "拖入视频文件或点击下方按钮开始播放，支持 4K HDR、MKV、MP4、WebM 与外挂字幕";
+            HeroProgressTrack.Visibility = Visibility.Collapsed;
+            HeroPrimaryIcon.Glyph = "\uE8E5";
+            HeroPrimaryLabel.Text = "打开文件";
+            HeroRestartBtn.Visibility = Visibility.Collapsed;
+            HeroOpenFileBtn.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        string title = string.IsNullOrWhiteSpace(entry.DisplayName)
+            ? Path.GetFileNameWithoutExtension(entry.Path)
+            : Path.GetFileNameWithoutExtension(entry.DisplayName);
+        string ext = Path.GetExtension(entry.Path).TrimStart('.').ToUpperInvariant();
+        double pct = entry.DurationSeconds > 1 ? Math.Clamp(entry.PositionSeconds / entry.DurationSeconds, 0, 1) : 0;
+
+        HeroEyebrowText.Text = "继续观看";
+        HeroTitleText.Text = string.IsNullOrWhiteSpace(title) ? entry.DisplayName : title;
+
+        string timePart = entry.DurationSeconds > 1 && entry.PositionSeconds >= 3
+            ? $"剩余 {FormatTime(Math.Max(0, entry.DurationSeconds - entry.PositionSeconds))}"
+            : entry.DurationSeconds > 1
+                ? $"总时长 {FormatTime(entry.DurationSeconds)}"
+                : "最近播放";
+        HeroMetaText.Text = string.IsNullOrWhiteSpace(ext) ? timePart : $"{timePart}  ·  {ext}";
+
+        HeroProgressTrack.Visibility = pct > 0.005 ? Visibility.Visible : Visibility.Collapsed;
+        HeroProgressFill.Width = 280.0 * pct;
+        HeroPrimaryIcon.Glyph = "\uE768";
+        HeroPrimaryLabel.Text = "继续播放";
+        HeroRestartBtn.Visibility = Visibility.Visible;
+        HeroOpenFileBtn.Visibility = Visibility.Visible;
+
+        if (!AudioOnlyExtensions.Contains(Path.GetExtension(entry.Path)) &&
+            SeekbarThumbnailService.CanGenerateForPath(entry.Path))
+        {
+            _welcomeThumbQueue.Enqueue((entry.Path, PickThumbnailSecond(entry), HeroBackdrop));
+        }
+    }
+
+    private void HeroPrimaryBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_heroEntry != null)
+        {
+            OpenPaths(new[] { _heroEntry.Path });
+        }
+        else
+        {
+            OpenFileButton_Click(sender, e);
+        }
+    }
+
+    private void HeroRestartBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_heroEntry != null)
+        {
+            var path = _heroEntry.Path;
+            OpenPaths(new[] { path });
+            _pendingResumeSeconds = null;
+            _engine.SeekAbsolute(0, exact: true);
+        }
+    }
+
+    private void RebuildWelcomeSourcesList()
+    {
+        WelcomeSourcesList.Children.Clear();
+
+        WelcomeSourcesList.Children.Add(CreateSourceRow("\uE8E5", "本地视频", "浏览电脑中的视频文件", false, () => OpenFileButton_Click(this, new RoutedEventArgs())));
+        WelcomeSourcesList.Children.Add(CreateSourceRow("\uE71B", "网络流链接", "HTTP / HLS / 直链播放", false, () => OpenUrlButton_Click(this, new RoutedEventArgs())));
+
+        foreach (var server in _serverStore.GetAll().Take(3))
+        {
+            var srv = server;
+            string sub = srv.Type switch
+            {
+                NetworkServerType.EmbyJellyfin => "Emby / Jellyfin · 直连不转码",
+                NetworkServerType.SmbShare => "SMB · 局域网共享",
+                _ => "WebDAV · 局域网"
+            };
+            WelcomeSourcesList.Children.Add(CreateSourceRow("\uE8CE", srv.Name, sub, true, () =>
+            {
+                ToggleNetworkLibraryOverlay();
+                _ = ConnectAndBrowseServerAsync(srv, null, srv.Name, resetStack: true);
+            }));
+        }
+
+        WelcomeSourcesList.Children.Add(CreateSourceRow("\uE710", "添加网络来源…", "WebDAV / Emby / Jellyfin / SMB", false, () => OpenNetworkLibraryButton_Click(this, new RoutedEventArgs())));
+    }
+
+    private static Button CreateSourceRow(string glyph, string title, string subtitle, bool showOnlineDot, Action onClick)
+    {
+        var grid = new Grid { ColumnSpacing = 12 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var icon = new FontIcon
+        {
+            Glyph = glyph,
+            FontSize = 16,
+            Foreground = (Brush)Application.Current.Resources["FmMutedTextBrush"],
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(icon, 0);
+        grid.Children.Add(icon);
+
+        var textStack = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+        textStack.Children.Add(new TextBlock
+        {
+            Text = title,
+            Style = (Style)Application.Current.Resources["FmBodyText"],
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+        textStack.Children.Add(new TextBlock
+        {
+            Text = subtitle,
+            Style = (Style)Application.Current.Resources["FmCaptionText"],
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+        Grid.SetColumn(textStack, 1);
+        grid.Children.Add(textStack);
+
+        if (showOnlineDot)
+        {
+            var dot = new Border
+            {
+                Width = 7,
+                Height = 7,
+                CornerRadius = new CornerRadius(4),
+                Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 74, 222, 128)),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(dot, 2);
+            grid.Children.Add(dot);
+        }
+
+        var btn = new Button
+        {
+            Content = grid,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Background = new SolidColorBrush(Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(10, 8, 10, 8)
+        };
+        btn.Click += (_, _) => onClick();
+        return btn;
     }
 
     private static double PickThumbnailSecond(WatchHistoryEntry entry)
@@ -207,19 +321,11 @@ public sealed partial class MainWindow
             if (Math.Abs(thumbRef.Height - h) > 0.5 || double.IsNaN(thumbRef.Height)) thumbRef.Height = h;
         };
 
-        string meta;
-        if (entry.DurationSeconds > 1 && entry.PositionSeconds >= 3)
-        {
-            meta = $"剩余 {FormatTime(Math.Max(0, entry.DurationSeconds - entry.PositionSeconds))}";
-        }
-        else if (entry.DurationSeconds > 1)
-        {
-            meta = $"时长 {FormatTime(entry.DurationSeconds)}";
-        }
-        else
-        {
-            meta = "最近播放";
-        }
+        string meta = entry.DurationSeconds > 1 && entry.PositionSeconds >= 3
+            ? $"剩余 {FormatTime(Math.Max(0, entry.DurationSeconds - entry.PositionSeconds))}"
+            : entry.DurationSeconds > 1
+                ? $"时长 {FormatTime(entry.DurationSeconds)}"
+                : "最近播放";
 
         var name = string.IsNullOrWhiteSpace(entry.DisplayName) ? Path.GetFileName(entry.Path) : entry.DisplayName;
         var content = new StackPanel { Spacing = 2 };
@@ -258,7 +364,7 @@ public sealed partial class MainWindow
         AutomationProperties.SetName(btn, $"继续观看 {name}");
         ToolTipService.SetToolTip(btn, entry.Path);
 
-        var hover = new SolidColorBrush(Windows.UI.Color.FromArgb(180, 255, 255, 255));
+        var hover = (Brush)Application.Current.Resources["FmAccentBrush"];
         btn.PointerEntered += (_, _) => thumbRef.BorderBrush = hover;
         btn.PointerExited += (_, _) => thumbRef.BorderBrush = clear;
         var path = entry.Path;

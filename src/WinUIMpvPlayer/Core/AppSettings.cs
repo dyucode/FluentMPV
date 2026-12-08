@@ -23,6 +23,8 @@ public sealed class AppSettings
     public bool ShowRemainingTime { get; set; } = false;
     public bool PinControls { get; set; } = false;
     public string SubtitleAppearance { get; set; } = "clean";
+    public string ThemeMode { get; set; } = "dark";
+    public string AccentColor { get; set; } = "#FFFFB547";
 
     public void Normalize()
     {
@@ -38,6 +40,11 @@ public sealed class AppSettings
         AmbientMode = AmbientMode is "vivid" or "off" ? AmbientMode : "soft";
         AmbientIntensity = Math.Clamp(AmbientIntensity, 0, 100);
         SubtitleAppearance = SubtitleAppearance == "pill" ? "pill" : "clean";
+        ThemeMode = ThemeMode is "system" or "light" or "dark" ? ThemeMode : "dark";
+        if (string.IsNullOrWhiteSpace(AccentColor) || !AccentColor.StartsWith('#') || (AccentColor.Length != 7 && AccentColor.Length != 9))
+        {
+            AccentColor = "#FFFFB547";
+        }
     }
 }
 
