@@ -27,18 +27,62 @@ public sealed partial class MainWindow
     private string? _welcomeThumbPendingPath;
     private Border? _welcomeThumbPendingTarget;
     private WatchHistoryEntry? _heroEntry;
+    private int _welcomeTransitionId;
+    private bool _isWelcomeTargetVisible = true;
 
     private void SetWelcomeVisible(bool visible)
     {
-        WelcomeOverlay.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        _isWelcomeTargetVisible = visible;
+        int transitionId = ++_welcomeTransitionId;
+
         WelcomeTitleActions.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         TopUtilityPills.Visibility = visible ? Visibility.Collapsed : Visibility.Visible;
-        if (!visible)
+
+        if (visible)
         {
-            StopWelcomeThumbnails();
+            bool wasCollapsed = WelcomeOverlay.Visibility != Visibility.Visible;
+            WelcomeOverlay.Visibility = Visibility.Visible;
+            WelcomeOverlay.IsHitTestVisible = true;
+            UpdateTitleBarThemeColors();
+            ApplyOverlayThemeHarmony();
+            if (wasCollapsed && _isConstructed)
+            {
+                AnimateElementOpacity(WelcomeOverlay, 0f, 1f, 260);
+            }
+            else
+            {
+                var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(WelcomeOverlay);
+                visual.Opacity = 1f;
+            }
         }
-        UpdateTitleBarThemeColors();
-        ApplyOverlayThemeHarmony();
+        else
+        {
+            WelcomeOverlay.IsHitTestVisible = false;
+            UpdateTitleBarThemeColors();
+            ApplyOverlayThemeHarmony();
+            if (WelcomeOverlay.Visibility == Visibility.Visible && _isConstructed)
+            {
+                // 260ms smooth Cinema Dimming transition into pure black video stage
+                AnimateElementOpacity(WelcomeOverlay, 1f, 0f, 260);
+                _ = CollapseWelcomeAfterTransitionAsync(transitionId);
+            }
+            else
+            {
+                WelcomeOverlay.Visibility = Visibility.Collapsed;
+                StopWelcomeThumbnails();
+            }
+        }
+    }
+
+    private async Task CollapseWelcomeAfterTransitionAsync(int transitionId)
+    {
+        await Task.Delay(265);
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_welcomeTransitionId != transitionId || _isWelcomeTargetVisible) return;
+            WelcomeOverlay.Visibility = Visibility.Collapsed;
+            StopWelcomeThumbnails();
+        });
     }
 
     private void RefreshRecentHistory()

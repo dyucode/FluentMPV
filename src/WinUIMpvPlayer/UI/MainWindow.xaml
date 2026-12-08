@@ -154,23 +154,22 @@
                 </Border.Background>
             </Border>
 
-            <!-- Soft directional vignette keeping hero text legible while letting backdrop shine behind lower shelf -->
-            <Border IsHitTestVisible="False">
+            <!-- Theme-adaptive directional scrim (updated in UpdateTitleBarThemeColors) -->
+            <Border x:Name="HeroLeftVignette" IsHitTestVisible="False">
                 <Border.Background>
                     <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                        <GradientStop Color="#D6080A0F" Offset="0.0" />
-                        <GradientStop Color="#88080A0F" Offset="0.45" />
-                        <GradientStop Color="#1F080A0F" Offset="0.82" />
-                        <GradientStop Color="#0A080A0F" Offset="1.0" />
+                        <GradientStop Color="#78080A0F" Offset="0.0" />
+                        <GradientStop Color="#36080A0F" Offset="0.38" />
+                        <GradientStop Color="#00080A0F" Offset="0.72" />
                     </LinearGradientBrush>
                 </Border.Background>
             </Border>
             <Border x:Name="HeroBottomFade" IsHitTestVisible="False">
                 <Border.Background>
                     <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                        <GradientStop Color="#44080A0F" Offset="0.0" />
-                        <GradientStop Color="#1A080A0F" Offset="0.48" />
-                        <GradientStop Color="#58080A0F" Offset="1.0" />
+                        <GradientStop Color="#28080A0F" Offset="0.0" />
+                        <GradientStop Color="#08080A0F" Offset="0.45" />
+                        <GradientStop Color="#24080A0F" Offset="1.0" />
                     </LinearGradientBrush>
                 </Border.Background>
             </Border>
@@ -182,10 +181,9 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <!-- Hero Content (Always light text over dark cinema backdrop) -->
+                <!-- Hero Content (adapts cleanly to Light daylight veil & Dark cinema backdrop) -->
                 <StackPanel
                     Grid.Row="0"
-                    RequestedTheme="Dark"
                     HorizontalAlignment="Left"
                     VerticalAlignment="Bottom"
                     Margin="40,56,40,22"
@@ -202,7 +200,7 @@
                             Text="继续观看"
                             FontSize="12"
                             FontWeight="SemiBold"
-                            Foreground="#CCFFFFFF"
+                            Foreground="{ThemeResource FmMutedTextBrush}"
                             VerticalAlignment="Center" />
                     </StackPanel>
 
@@ -212,7 +210,7 @@
                         FontFamily="{StaticResource DisplayFont}"
                         FontSize="36"
                         FontWeight="Bold"
-                        Foreground="#FCFFFFFF"
+                        Foreground="{ThemeResource FmTextBrush}"
                         TextTrimming="CharacterEllipsis"
                         MaxLines="2" />
 
@@ -221,7 +219,7 @@
                         Text="拖入视频文件或点击下方按钮开始播放，支持 MKV / MP4 / WebM / HDR"
                         FontSize="14"
                         Typography.NumeralAlignment="Tabular"
-                        Foreground="#CCFFFFFF"
+                        Foreground="{ThemeResource FmMutedTextBrush}"
                         TextWrapping="Wrap" />
 
                     <!-- Hero Progress Bar -->
@@ -231,7 +229,7 @@
                         Height="4"
                         HorizontalAlignment="Left"
                         CornerRadius="2"
-                        Background="#40FFFFFF"
+                        Background="{ThemeResource FmSurface2Brush}"
                         Visibility="Collapsed">
                         <Border
                             x:Name="HeroProgressFill"
@@ -258,9 +256,9 @@
                             x:Name="HeroRestartBtn"
                             Style="{StaticResource FmSecondaryButtonStyle}"
                             AutomationProperties.Name="从头播放"
-                            Background="#2AFFFFFF"
-                            Foreground="#F6FFFFFF"
-                            BorderBrush="#2EFFFFFF"
+                            Background="{ThemeResource FmSurfaceBrush}"
+                            Foreground="{ThemeResource FmTextBrush}"
+                            BorderBrush="{ThemeResource FmLineBrush}"
                             Visibility="Collapsed"
                             Click="HeroRestartBtn_Click">
                             <StackPanel Orientation="Horizontal" Spacing="8">
@@ -273,9 +271,9 @@
                             x:Name="HeroOpenFileBtn"
                             Style="{StaticResource FmSecondaryButtonStyle}"
                             AutomationProperties.Name="打开本地视频"
-                            Background="#2AFFFFFF"
-                            Foreground="#F6FFFFFF"
-                            BorderBrush="#2EFFFFFF"
+                            Background="{ThemeResource FmSurfaceBrush}"
+                            Foreground="{ThemeResource FmTextBrush}"
+                            BorderBrush="{ThemeResource FmLineBrush}"
                             Click="OpenFileButton_Click">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <FontIcon Glyph="&#xE8E5;" FontSize="14" />
@@ -300,7 +298,7 @@
                     Padding="24,18"
                     CornerRadius="16"
                     Background="{ThemeResource WelcomeShelfAcrylicBrush}"
-                    BorderBrush="{ThemeResource FmLineBrush}"
+                    BorderBrush="{ThemeResource WelcomeShelfBorderBrush}"
                     BorderThickness="1">
                     <Grid ColumnSpacing="28">
                         <Grid.ColumnDefinitions>
@@ -392,12 +390,11 @@
         <!-- =================================================================== -->
         <Grid
             x:Name="TopChrome"
-            RequestedTheme="Dark"
             VerticalAlignment="Top"
             Height="112"
             Opacity="1">
-            <!-- L4: Top 112px Edge Protection Gradient (#B8000000 -> Transparent) -->
-            <Border Height="112" VerticalAlignment="Top" IsHitTestVisible="False">
+            <!-- L4: Top 112px Edge Protection Gradient (hidden on Light Welcome so titlebar blends cleanly) -->
+            <Border x:Name="TopChromeVignette" Height="112" VerticalAlignment="Top" IsHitTestVisible="False">
                 <Border.Background>
                     <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
                         <GradientStop Color="#B8000000" Offset="0.0" />
@@ -415,7 +412,7 @@
                         Text="FluentMPV"
                         FontSize="14"
                         FontWeight="Medium"
-                        Foreground="#F4FFFFFF"
+                        Foreground="{ThemeResource FmTextBrush}"
                         TextTrimming="CharacterEllipsis"
                         MaxWidth="420"
                         VerticalAlignment="Center"
@@ -504,7 +501,7 @@
                 </Button>
             </StackPanel>
 
-            <!-- Welcome-only: aligned flush with Win11 32px native caption buttons -->
+            <!-- Welcome-only: aligned flush with Win11 32px native caption buttons (About lives inside Settings) -->
             <StackPanel
                 x:Name="WelcomeTitleActions"
                 Orientation="Horizontal"
@@ -515,18 +512,6 @@
                 Margin="0,0,140,0"
                 Visibility="Collapsed">
                 <Button
-                    x:Name="WelcomeAboutButton"
-                    Style="{StaticResource OscIconButtonStyle}"
-                    Width="36"
-                    Height="32"
-                    Padding="0"
-                    CornerRadius="6"
-                    AutomationProperties.Name="关于 FluentMPV"
-                    ToolTipService.ToolTip="关于 FluentMPV"
-                    Click="OpenAboutButton_Click">
-                    <FontIcon Glyph="&#xE946;" FontSize="14" Foreground="#CCFFFFFF" />
-                </Button>
-                <Button
                     x:Name="WelcomeSettingsButton"
                     Style="{StaticResource OscIconButtonStyle}"
                     Width="36"
@@ -536,7 +521,7 @@
                     AutomationProperties.Name="设置"
                     ToolTipService.ToolTip="设置 (Ctrl+,)"
                     Click="SettingsButton_Click">
-                    <FontIcon Glyph="&#xE713;" FontSize="14" Foreground="#CCFFFFFF" />
+                    <FontIcon Glyph="&#xE713;" FontSize="14" Foreground="{ThemeResource FmTextBrush}" Opacity="0.82" />
                 </Button>
             </StackPanel>
         </Grid>

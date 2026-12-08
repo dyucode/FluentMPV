@@ -26,31 +26,33 @@
                         FallbackColor="#CC141822" />
                     <AcrylicBrush
                         x:Key="WelcomeShelfAcrylicBrush"
-                        TintColor="#10131B"
-                        TintOpacity="0.32"
-                        TintLuminosityOpacity="0.46"
-                        FallbackColor="#B810131B" />
+                        TintColor="#141822"
+                        TintOpacity="0.08"
+                        TintLuminosityOpacity="0.14"
+                        FallbackColor="#7012161F" />
+                    <SolidColorBrush x:Key="WelcomeShelfBorderBrush" Color="#2CFFFFFF" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="FmWindowBrush" Color="#FFF4F6FA" />
                     <SolidColorBrush x:Key="FmTextBrush" Color="#EB14161A" />
                     <SolidColorBrush x:Key="FmMutedTextBrush" Color="#A614161A" />
                     <SolidColorBrush x:Key="FmFaintTextBrush" Color="#7014161A" />
-                    <SolidColorBrush x:Key="FmSurfaceBrush" Color="#12000000" />
-                    <SolidColorBrush x:Key="FmSurface2Brush" Color="#1F000000" />
-                    <SolidColorBrush x:Key="FmLineBrush" Color="#22000000" />
+                    <SolidColorBrush x:Key="FmSurfaceBrush" Color="#18000000" />
+                    <SolidColorBrush x:Key="FmSurface2Brush" Color="#26000000" />
+                    <SolidColorBrush x:Key="FmLineBrush" Color="#24000000" />
                     <AcrylicBrush
                         x:Key="DrawerAcrylicBrush"
-                        TintColor="#FFFFFF"
-                        TintOpacity="0.62"
-                        TintLuminosityOpacity="0.76"
-                        FallbackColor="#E8FFFFFF" />
+                        TintColor="#F8FAFD"
+                        TintOpacity="0.68"
+                        TintLuminosityOpacity="0.80"
+                        FallbackColor="#F0F8FAFD" />
                     <AcrylicBrush
                         x:Key="WelcomeShelfAcrylicBrush"
-                        TintColor="#F8F9FC"
-                        TintOpacity="0.48"
-                        TintLuminosityOpacity="0.62"
-                        FallbackColor="#CCF8F9FC" />
+                        TintColor="#FFFFFF"
+                        TintOpacity="0.22"
+                        TintLuminosityOpacity="0.32"
+                        FallbackColor="#A0FFFFFF" />
+                    <SolidColorBrush x:Key="WelcomeShelfBorderBrush" Color="#78FFFFFF" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
 

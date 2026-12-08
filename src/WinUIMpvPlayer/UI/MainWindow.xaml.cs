@@ -423,6 +423,11 @@ public sealed partial class MainWindow : Window
         }
 
         VideoView.AmbientSamplingEnabled = false;
+        RootGrid.ActualThemeChanged += (_, _) =>
+        {
+            UpdateTitleBarThemeColors();
+            ApplyOverlayThemeHarmony();
+        };
         ApplyThemeMode(_settingsStore.Current.ThemeMode, save: false);
         ApplyAccentColor(_settingsStore.Current.AccentColor, save: false);
         var ver = typeof(MainWindow).Assembly.GetName().Version;
@@ -593,6 +598,18 @@ public sealed partial class MainWindow : Window
         }
         transAnim.InsertKeyFrame(1.0f, toOffset, easing);
         visual.StartAnimation("Translation", transAnim);
+    }
+
+    private static void AnimateElementOpacity(UIElement element, float fromOpacity, float toOpacity, int durationMs)
+    {
+        var visual = ElementCompositionPreview.GetElementVisual(element);
+        var compositor = visual.Compositor;
+        var easing = compositor.CreateCubicBezierEasingFunction(new Vector2(0.22f, 1.0f), new Vector2(0.36f, 1.0f));
+        var anim = compositor.CreateScalarKeyFrameAnimation();
+        anim.Duration = TimeSpan.FromMilliseconds(durationMs);
+        anim.InsertKeyFrame(0.0f, fromOpacity);
+        anim.InsertKeyFrame(1.0f, toOpacity, easing);
+        visual.StartAnimation("Opacity", anim);
     }
 
     private static void AnimateElementElasticScale(UIElement element, float targetScale, int durationMs)
@@ -3546,6 +3563,10 @@ public sealed partial class MainWindow : Window
         {
             _settingsStore.Current.ThemeMode = mode;
             _settingsStore.Save();
+            if (_isWelcomeTargetVisible && WelcomeOverlay.Visibility == Visibility.Visible)
+            {
+                AnimateElementOpacity(WelcomeOverlay, 0.84f, 1.0f, 220);
+            }
         }
 
         UpdateTitleBarThemeColors();
@@ -3554,13 +3575,13 @@ public sealed partial class MainWindow : Window
 
     private void ApplyOverlayThemeHarmony()
     {
-        // Over a playing video, modal overlays always use Dark frosted Acrylic so they
-        // blend seamlessly with the cinema frame even when ThemeMode is Light (Day).
-        // On the Welcome screen, they follow the user's chosen ThemeMode (Day / Night / System).
-        var target = (_engine.HasMedia && WelcomeOverlay.Visibility != Visibility.Visible)
-            ? ElementTheme.Dark
-            : RootGrid.RequestedTheme;
+        // Cinema Dimming: over a playing video, top chrome and modal overlays always use
+        // Dark frosted Acrylic so they blend seamlessly into the cinema frame even in Day mode.
+        // On the Welcome screen, the entire UI (titlebar, hero, glass shelf, modals) follows ThemeMode.
+        bool isCinemaMode = !_isWelcomeTargetVisible && _engine.HasMedia;
+        var target = isCinemaMode ? ElementTheme.Dark : RootGrid.RequestedTheme;
 
+        TopChrome.RequestedTheme = target;
         SettingsOverlay.RequestedTheme = target;
         AboutOverlay.RequestedTheme = target;
         LicensesOverlay.RequestedTheme = target;
@@ -3569,12 +3590,75 @@ public sealed partial class MainWindow : Window
 
     private void UpdateTitleBarThemeColors()
     {
+        bool isLightWelcome = _isWelcomeTargetVisible && RootGrid.ActualTheme == ElementTheme.Light;
+
+        TopChromeVignette.Visibility = isLightWelcome ? Visibility.Collapsed : Visibility.Visible;
+
+        if (isLightWelcome)
+        {
+            HeroLeftVignette.Background = new LinearGradientBrush
+            {
+                StartPoint = new Windows.Foundation.Point(0, 0),
+                EndPoint = new Windows.Foundation.Point(1, 0),
+                GradientStops =
+                {
+                    new GradientStop { Color = Windows.UI.Color.FromArgb(216, 244, 246, 250), Offset = 0.0 },
+                    new GradientStop { Color = Windows.UI.Color.FromArgb(148, 244, 246, 250), Offset = 0.42 },
+                    new GradientStop { Color = Windows.UI.Color.FromArgb(44, 244, 246, 250), Offset = 0.80 },
+                    new GradientStop { Color = Windows.UI.Color.FromArgb(20, 244, 246, 250), Offset = 1.0 }
+                }
+            };
+            HeroBottomFade.Background = new LinearGradientBrush
+            {
+                StartPoint = new Windows.Foundation.Point(0, 0),
+                EndPoint = new Windows.Foundation.Point(0, 1),
+                GradientStops =
+                {
+                    new GradientStop { Color = Windows.UI.Color.FromArgb(196, 244, 246, 250), Offset = 0.0 },
+                    new GradientStop { Color = Windows.UI.Color.FromArgb(82, 244, 246, 250), Offset = 0.42 },
+                    new GradientStop { Color = Windows.UI.Color.FromArgb(44, 244, 246, 250), Offset = 1.0 }
+                }
+            };
+        }
+        else
+        {
+            HeroLeftVignette.Background = new LinearGradientBrush
+            {
+                StartPoint = new Windows.Foundation.Point(0, 0),
+                EndPoint = new Windows.Foundation.Point(1, 0),
+                GradientStops =
+                {
+                    new GradientStop { Color = Windows.UI.Color.FromArgb(120, 8, 10, 15), Offset = 0.0 },
+                    new GradientStop { Color = Windows.UI.Color.FromArgb(54, 8, 10, 15), Offset = 0.38 },
+                    new GradientStop { Color = Windows.UI.Color.FromArgb(0, 8, 10, 15), Offset = 0.72 }
+                }
+            };
+            HeroBottomFade.Background = new LinearGradientBrush
+            {
+                StartPoint = new Windows.Foundation.Point(0, 0),
+                EndPoint = new Windows.Foundation.Point(0, 1),
+                GradientStops =
+                {
+                    new GradientStop { Color = Windows.UI.Color.FromArgb(40, 8, 10, 15), Offset = 0.0 },
+                    new GradientStop { Color = Windows.UI.Color.FromArgb(10, 8, 10, 15), Offset = 0.45 },
+                    new GradientStop { Color = Windows.UI.Color.FromArgb(36, 8, 10, 15), Offset = 1.0 }
+                }
+            };
+        }
+
         if (_appWindow != null && AppWindowTitleBar.IsCustomizationSupported())
         {
             var tb = _appWindow.TitleBar;
-            // Hero banner top and video playback are always dark cinema surfaces
-            tb.ButtonForegroundColor = Windows.UI.Color.FromArgb(236, 255, 255, 255);
-            tb.ButtonHoverBackgroundColor = Windows.UI.Color.FromArgb(36, 255, 255, 255);
+            if (isLightWelcome)
+            {
+                tb.ButtonForegroundColor = Windows.UI.Color.FromArgb(224, 20, 22, 26);
+                tb.ButtonHoverBackgroundColor = Windows.UI.Color.FromArgb(24, 0, 0, 0);
+            }
+            else
+            {
+                tb.ButtonForegroundColor = Windows.UI.Color.FromArgb(236, 255, 255, 255);
+                tb.ButtonHoverBackgroundColor = Windows.UI.Color.FromArgb(36, 255, 255, 255);
+            }
         }
     }
 
