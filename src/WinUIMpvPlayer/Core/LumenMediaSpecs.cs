@@ -121,13 +121,13 @@ public static class LumenMediaSpecs
     {
         var s = label.ToLowerInvariant();
         return s.Contains("zh") || s.Contains("chi") || s.Contains("zho") ||
-               s.Contains("chs") || s.Contains("cht") || s.Contains("中") ||
-               s.Contains("简") || s.Contains("繁") || s.Contains("国语");
+               s.Contains("chs") || s.Contains("cht") || s.Contains('中') ||
+               s.Contains('简') || s.Contains('繁') || s.Contains("国语");
     }
 
     private static bool IsEnglishTrack(string label)
     {
         var s = label.ToLowerInvariant();
-        return s.Contains("[en") || s.Contains("eng") || s.Contains("english") || s.Contains("英");
+        return s.Contains("[en") || s.Contains("eng") || s.Contains("english") || s.Contains('英');
     }
 }

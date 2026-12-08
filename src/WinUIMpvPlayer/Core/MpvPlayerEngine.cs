@@ -255,7 +255,11 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
                 Data = nint.Zero
             };
 
-            MpvNative.mpv_render_context_render(_renderContext, renderParams);
+            int rc = MpvNative.mpv_render_context_render(_renderContext, renderParams);
+            if (rc < 0)
+            {
+                AppLogger.Info($"mpv_render_context_render returned {rc}");
+            }
         }
     }
 
@@ -688,7 +692,8 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
         var bytes = MpvNative.ToUtf8Bytes(minLevel);
         fixed (byte* p = bytes)
         {
-            MpvNative.mpv_request_log_messages(_mpvHandle, p);
+            int rc = MpvNative.mpv_request_log_messages(_mpvHandle, p);
+            if (rc < 0) AppLogger.Info($"mpv_request_log_messages({minLevel}) returned {rc}");
         }
         CrashDiagnostics.RecordBreadcrumb("MPV", "INFO", $"Log verbosity set to '{minLevel}'.");
     }
@@ -865,7 +870,8 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
         var n = MpvNative.ToUtf8Bytes(name);
         fixed (byte* np = n)
         {
-            MpvNative.mpv_set_property(_mpvHandle, np, MpvNative.MpvFormat.Flag, &value);
+            int rc = MpvNative.mpv_set_property(_mpvHandle, np, MpvNative.MpvFormat.Flag, &value);
+            if (rc < 0) AppLogger.Info($"mpv_set_property({name}) flag returned {rc}");
         }
     }
 
@@ -874,7 +880,8 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
         var n = MpvNative.ToUtf8Bytes(name);
         fixed (byte* np = n)
         {
-            MpvNative.mpv_set_property(_mpvHandle, np, MpvNative.MpvFormat.Double, &value);
+            int rc = MpvNative.mpv_set_property(_mpvHandle, np, MpvNative.MpvFormat.Double, &value);
+            if (rc < 0) AppLogger.Info($"mpv_set_property({name}) double returned {rc}");
         }
     }
 

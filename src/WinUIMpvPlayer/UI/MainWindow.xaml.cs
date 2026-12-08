@@ -827,7 +827,7 @@ public sealed partial class MainWindow : Window
             else
             {
                 int durSec = (int)duration;
-                if (durSec != _lastDisplayedDurSec || DurationText.Text.StartsWith("-", StringComparison.Ordinal))
+                if (durSec != _lastDisplayedDurSec || DurationText.Text.StartsWith('-'))
                 {
                     _lastDisplayedDurSec = durSec;
                     DurationText.Text = FormatTime(duration);
@@ -913,13 +913,13 @@ public sealed partial class MainWindow : Window
             _isUpdatingTrackCombos = true;
 
             AudioTrackCombo.ItemsSource = audioTracks;
-            AudioTrackCombo.SelectedItem = audioTracks.FirstOrDefault(t => t.IsSelected) ?? audioTracks.FirstOrDefault();
+            AudioTrackCombo.SelectedItem = audioTracks.FirstOrDefault(t => t.IsSelected) ?? (audioTracks.Count > 0 ? audioTracks[0] : null);
 
             SubtitleTrackCombo.ItemsSource = subTracks;
-            SubtitleTrackCombo.SelectedItem = subTracks.FirstOrDefault(t => t.IsSelected) ?? subTracks.FirstOrDefault();
+            SubtitleTrackCombo.SelectedItem = subTracks.FirstOrDefault(t => t.IsSelected) ?? (subTracks.Count > 0 ? subTracks[0] : null);
 
             SecondarySubtitleCombo.ItemsSource = subTracks;
-            SecondarySubtitleCombo.SelectedItem = subTracks.FirstOrDefault(t => t.Id == _engine.SecondarySubtitleTrackId) ?? subTracks.FirstOrDefault();
+            SecondarySubtitleCombo.SelectedItem = subTracks.FirstOrDefault(t => t.Id == _engine.SecondarySubtitleTrackId) ?? (subTracks.Count > 0 ? subTracks[0] : null);
 
             _isUpdatingTrackCombos = false;
 
@@ -4187,7 +4187,7 @@ public sealed partial class MainWindow : Window
 
         var ts = TimeSpan.FromSeconds(seconds);
         return ts.TotalHours >= 1
-            ? ts.ToString(@"h\:mm\:ss")
-            : ts.ToString(@"mm\:ss");
+            ? ts.ToString(@"h\:mm\:ss", CultureInfo.InvariantCulture)
+            : ts.ToString(@"mm\:ss", CultureInfo.InvariantCulture);
     }
 }

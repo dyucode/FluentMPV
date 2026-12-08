@@ -14,6 +14,7 @@ namespace WinUIMpvPlayer.UI;
 /// clickable breadcrumbs, instant search, sort, Grid/Poster vs List view, Pin to Home,
 /// and automatic sibling episode queueing.
 /// </summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "WinUI Window lifecycle disposes _engine, _thumbnailService, and _welcomeThumbs in MainWindow_Closed.")]
 public sealed partial class MainWindow
 {
     private IReadOnlyList<RemoteMediaItem> _currentRemoteItems = Array.Empty<RemoteMediaItem>();
@@ -44,7 +45,8 @@ public sealed partial class MainWindow
         // Auto-open first saved server if none active yet
         if (_activeRemoteServer == null)
         {
-            var first = _serverStore.GetAll().FirstOrDefault();
+            var allServers = _serverStore.GetAll();
+            var first = allServers.Count > 0 ? allServers[0] : null;
             if (first != null)
             {
                 ServerListView.SelectedItem = first;
@@ -285,7 +287,7 @@ public sealed partial class MainWindow
 
         try
         {
-            var res = await _networkLibrary.TestConnectionAsync(profile);
+            var res = await NetworkLibraryService.TestConnectionAsync(profile);
             ShowTestResultBanner(res.Success, res.Message);
         }
         finally
@@ -437,7 +439,7 @@ public sealed partial class MainWindow
 
         try
         {
-            var items = await _networkLibrary.BrowseAsync(server, pathOrParentId);
+            var items = await NetworkLibraryService.BrowseAsync(server, pathOrParentId);
             // Persist any newly acquired Emby/Jellyfin AccessToken or UserId
             if (server.Type == NetworkServerType.EmbyJellyfin && !string.IsNullOrWhiteSpace(server.AccessToken))
             {

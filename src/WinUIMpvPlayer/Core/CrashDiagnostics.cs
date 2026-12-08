@@ -122,19 +122,20 @@ public static unsafe class CrashDiagnostics
     {
         var dir = directory ?? DiagnosticsDirectory;
         Directory.CreateDirectory(dir);
-        var stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
+        var stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss", System.Globalization.CultureInfo.InvariantCulture);
         var reportPath = Path.Combine(dir, $"crash_{stamp}.txt");
 
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
         var sb = new StringBuilder(4096);
         sb.AppendLine("=== FluentMPV Crash Report ===");
-        sb.AppendLine($"Timestamp : {DateTimeOffset.Now:O}");
-        sb.AppendLine($"Source    : {source}");
-        sb.AppendLine($"Version   : {GetAppVersion()}");
-        sb.AppendLine($"OS        : {RuntimeInformation.OSDescription} ({RuntimeInformation.OSArchitecture})");
-        sb.AppendLine($"Runtime   : {RuntimeInformation.FrameworkDescription}");
-        sb.AppendLine($"CPU Cores : {Environment.ProcessorCount}");
-        sb.AppendLine($"RAM (MB)  : {Process.GetCurrentProcess().WorkingSet64 / (1024.0 * 1024.0):F1}");
-        sb.AppendLine($"DebugMode : {IsDebugModeEnabled}");
+        sb.AppendLine(inv, $"Timestamp : {DateTimeOffset.Now:O}");
+        sb.AppendLine(inv, $"Source    : {source}");
+        sb.AppendLine(inv, $"Version   : {GetAppVersion()}");
+        sb.AppendLine(inv, $"OS        : {RuntimeInformation.OSDescription} ({RuntimeInformation.OSArchitecture})");
+        sb.AppendLine(inv, $"Runtime   : {RuntimeInformation.FrameworkDescription}");
+        sb.AppendLine(inv, $"CPU Cores : {Environment.ProcessorCount}");
+        sb.AppendLine(inv, $"RAM (MB)  : {Process.GetCurrentProcess().WorkingSet64 / (1024.0 * 1024.0):F1}");
+        sb.AppendLine(inv, $"DebugMode : {IsDebugModeEnabled}");
         sb.AppendLine();
         sb.AppendLine("--- Exception ---");
         sb.AppendLine(ex?.ToString() ?? "(No managed exception object)");
@@ -154,7 +155,7 @@ public static unsafe class CrashDiagnostics
     {
         var dir = outputDirectory ?? DiagnosticsDirectory;
         Directory.CreateDirectory(dir);
-        var stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
+        var stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss", System.Globalization.CultureInfo.InvariantCulture);
         var zipPath = Path.Combine(dir, $"FluentMPV-Diagnostics-{stamp}.zip");
 
         if (File.Exists(zipPath))
@@ -268,7 +269,8 @@ public static unsafe class CrashDiagnostics
         try
         {
             Directory.CreateDirectory(DiagnosticsDirectory);
-            var stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            var stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss", inv);
 
             uint code = 0;
             nint addr = nint.Zero;
@@ -286,12 +288,12 @@ public static unsafe class CrashDiagnostics
             var reportPath = Path.Combine(DiagnosticsDirectory, $"crash_{stamp}.txt");
             var sb = new StringBuilder(4096);
             sb.AppendLine("=== FluentMPV Native Crash Report ===");
-            sb.AppendLine($"Timestamp        : {DateTimeOffset.Now:O}");
-            sb.AppendLine($"Version          : {GetAppVersion()}");
-            sb.AppendLine($"ExceptionCode    : 0x{code:X8}");
-            sb.AppendLine($"ExceptionAddress : 0x{addr:X16}");
-            sb.AppendLine($"OS               : {RuntimeInformation.OSDescription}");
-            sb.AppendLine($"DebugMode        : {IsDebugModeEnabled}");
+            sb.AppendLine(inv, $"Timestamp        : {DateTimeOffset.Now:O}");
+            sb.AppendLine(inv, $"Version          : {GetAppVersion()}");
+            sb.AppendLine(inv, $"ExceptionCode    : 0x{code:X8}");
+            sb.AppendLine(inv, $"ExceptionAddress : 0x{addr:X16}");
+            sb.AppendLine(inv, $"OS               : {RuntimeInformation.OSDescription}");
+            sb.AppendLine(inv, $"DebugMode        : {IsDebugModeEnabled}");
             sb.AppendLine();
             sb.AppendLine("--- Flight Recorder Breadcrumbs (Most Recent) ---");
             foreach (var entry in FlightRecorder.GetSnapshot(120))

@@ -127,7 +127,7 @@ public sealed partial class MainWindow
         while (q.Count > StatsGraphSamples) q.Dequeue();
     }
 
-    private static Brush AccentBrush(double alpha)
+    private static SolidColorBrush AccentBrush(double alpha)
     {
         var c = ((SolidColorBrush)Application.Current.Resources["FmAccentBrush"]).Color;
         return new SolidColorBrush(Windows.UI.Color.FromArgb((byte)Math.Round(255 * alpha), c.R, c.G, c.B));

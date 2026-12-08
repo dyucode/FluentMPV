@@ -110,7 +110,10 @@ internal static class SystemIntegration
         _isPreventingSleep = keepAwake;
         if (keepAwake)
         {
-            SetThreadExecutionState((uint)(ExecutionState.EsContinuous | ExecutionState.EsDisplayRequired | ExecutionState.EsSystemRequired));
+            if (SetThreadExecutionState((uint)(ExecutionState.EsContinuous | ExecutionState.EsDisplayRequired | ExecutionState.EsSystemRequired)) == 0)
+            {
+                AppLogger.Info("SetThreadExecutionState(keepAwake=true) returned 0.");
+            }
             try
             {
                 _displayRequest ??= new DisplayRequest();
@@ -120,7 +123,10 @@ internal static class SystemIntegration
         }
         else
         {
-            SetThreadExecutionState((uint)ExecutionState.EsContinuous);
+            if (SetThreadExecutionState((uint)ExecutionState.EsContinuous) == 0)
+            {
+                AppLogger.Info("SetThreadExecutionState(keepAwake=false) returned 0.");
+            }
             try
             {
                 _displayRequest?.RequestRelease();

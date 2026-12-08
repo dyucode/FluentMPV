@@ -580,6 +580,42 @@ public sealed class Phase3EcosystemTests
     }
 
     [Fact]
+    public void CredentialProtector_EncryptsAtRestAndMigratesLegacyPlaintext()
+    {
+        var encrypted = CredentialProtector.Protect("MySuperSecretNAS#123");
+        Assert.StartsWith("dpapi:", encrypted, StringComparison.Ordinal);
+        Assert.DoesNotContain("MySuperSecretNAS#123", encrypted, StringComparison.Ordinal);
+        Assert.Equal("MySuperSecretNAS#123", CredentialProtector.Unprotect(encrypted));
+        Assert.Equal("legacy-plain", CredentialProtector.Unprotect("legacy-plain"));
+
+        var tempFile = Path.Combine(Path.GetTempPath(), $"fluentmpv_dpapi_{Guid.NewGuid():N}.json");
+        try
+        {
+            var store = new NetworkServerStore(tempFile);
+            store.AddOrUpdate(new NetworkServerProfile
+            {
+                Name = "Encrypted NAS",
+                Type = NetworkServerType.SmbShare,
+                Endpoint = @"\\nas\movies",
+                Username = "daniel",
+                Secret = "TopSecretPassword!"
+            });
+
+            var rawJson = File.ReadAllText(tempFile);
+            Assert.DoesNotContain("TopSecretPassword!", rawJson, StringComparison.Ordinal);
+            Assert.Contains("dpapi:", rawJson, StringComparison.Ordinal);
+
+            var reloaded = new NetworkServerStore(tempFile).GetAll();
+            Assert.Single(reloaded);
+            Assert.Equal("TopSecretPassword!", reloaded[0].Secret);
+        }
+        finally
+        {
+            if (File.Exists(tempFile)) File.Delete(tempFile);
+        }
+    }
+
+    [Fact]
     public void NetworkServerStore_PersistsAddAndRemoveCleanly()
     {
         var tempFile = Path.Combine(Path.GetTempPath(), $"fluentmpv_servers_{Guid.NewGuid():N}.json");

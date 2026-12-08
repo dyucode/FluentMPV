@@ -28,7 +28,7 @@ public sealed unsafe class MpvGlRenderHost : IDisposable
 
     private NativeWindow? _hiddenWindow;
     private IGraphicsContext? _glContext;
-    private IBindingsContext? _bindingsContext;
+    private GLFWBindingsContext? _bindingsContext;
 
     private IDXGIFactory2* _dxgiFactory;
     private ID3D11Device* _d3dDevice;

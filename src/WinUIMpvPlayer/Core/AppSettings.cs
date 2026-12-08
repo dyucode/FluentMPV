@@ -20,8 +20,8 @@ public sealed class AppSettings
     public string SubtitlePluginCommandTemplate { get; set; } = string.Empty;
     public string AmbientMode { get; set; } = "soft";
     public int AmbientIntensity { get; set; } = 78;
-    public bool ShowRemainingTime { get; set; } = false;
-    public bool PinControls { get; set; } = false;
+    public bool ShowRemainingTime { get; set; }
+    public bool PinControls { get; set; }
     public string SubtitleAppearance { get; set; } = "clean";
     public string ThemeMode { get; set; } = "dark";
     public string AccentColor { get; set; } = "#FFFFB547";

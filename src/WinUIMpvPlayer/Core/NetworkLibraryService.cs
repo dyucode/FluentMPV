@@ -149,7 +149,26 @@ public sealed class NetworkServerStore
             {
                 if (File.Exists(_filePath))
                 {
-                    _servers = JsonSerializer.Deserialize<List<NetworkServerProfile>>(File.ReadAllText(_filePath)) ?? new();
+                    var loaded = JsonSerializer.Deserialize<List<NetworkServerProfile>>(File.ReadAllText(_filePath)) ?? new();
+                    bool needsMigration = false;
+                    foreach (var s in loaded)
+                    {
+                        if (!string.IsNullOrEmpty(s.Secret) && !CredentialProtector.IsProtected(s.Secret))
+                        {
+                            needsMigration = true;
+                        }
+                        if (!string.IsNullOrEmpty(s.AccessToken) && !CredentialProtector.IsProtected(s.AccessToken))
+                        {
+                            needsMigration = true;
+                        }
+                        s.Secret = CredentialProtector.Unprotect(s.Secret);
+                        s.AccessToken = CredentialProtector.Unprotect(s.AccessToken);
+                    }
+                    _servers = loaded;
+                    if (needsMigration)
+                    {
+                        SaveUnlocked();
+                    }
                 }
             }
             catch (Exception ex)
@@ -166,13 +185,144 @@ public sealed class NetworkServerStore
         {
             var dir = Path.GetDirectoryName(_filePath);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            File.WriteAllText(_filePath, JsonSerializer.Serialize(_servers, JsonOpts));
+            var protectedCopy = _servers.Select(s => new NetworkServerProfile
+            {
+                Id = s.Id,
+                Name = s.Name,
+                Type = s.Type,
+                Endpoint = s.Endpoint,
+                Username = s.Username,
+                Secret = CredentialProtector.Protect(s.Secret),
+                UserId = s.UserId,
+                AccessToken = CredentialProtector.Protect(s.AccessToken)
+            }).ToList();
+            File.WriteAllText(_filePath, JsonSerializer.Serialize(protectedCopy, JsonOpts));
         }
         catch (Exception ex)
         {
             AppLogger.Error("Failed to save servers.json", ex);
         }
     }
+}
+
+/// <summary>
+/// Encrypts and decrypts persisted credentials using Windows DPAPI (CryptProtectData, CurrentUser scope)
+/// with zero external NuGet dependencies and seamless backward compatibility for legacy plaintext entries.
+/// </summary>
+public static class CredentialProtector
+{
+    private const string Prefix = "dpapi:";
+    private const uint CryptProtectUiForbidden = 0x1;
+
+    public static bool IsProtected(string? value) =>
+        !string.IsNullOrEmpty(value) && value.StartsWith(Prefix, StringComparison.Ordinal);
+
+    public static string Protect(string? plaintext)
+    {
+        if (string.IsNullOrEmpty(plaintext)) return string.Empty;
+        if (IsProtected(plaintext)) return plaintext;
+
+        byte[] raw = Encoding.UTF8.GetBytes(plaintext);
+        GCHandle pinned = GCHandle.Alloc(raw, GCHandleType.Pinned);
+        DATA_BLOB inBlob = new() { cbData = raw.Length, pbData = pinned.AddrOfPinnedObject() };
+        DATA_BLOB outBlob = default;
+        try
+        {
+            if (!CryptProtectData(ref inBlob, "FluentMPV", IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, CryptProtectUiForbidden, out outBlob))
+            {
+                return plaintext;
+            }
+            byte[] encrypted = new byte[outBlob.cbData];
+            Marshal.Copy(outBlob.pbData, encrypted, 0, outBlob.cbData);
+            return Prefix + Convert.ToBase64String(encrypted);
+        }
+        catch
+        {
+            return plaintext;
+        }
+        finally
+        {
+            pinned.Free();
+            if (outBlob.pbData != IntPtr.Zero)
+            {
+                _ = LocalFree(outBlob.pbData);
+            }
+        }
+    }
+
+    public static string Unprotect(string? stored)
+    {
+        if (string.IsNullOrEmpty(stored)) return string.Empty;
+        if (!IsProtected(stored)) return stored;
+
+        byte[] encrypted;
+        try
+        {
+            encrypted = Convert.FromBase64String(stored[Prefix.Length..]);
+        }
+        catch
+        {
+            return string.Empty;
+        }
+
+        GCHandle pinned = GCHandle.Alloc(encrypted, GCHandleType.Pinned);
+        DATA_BLOB inBlob = new() { cbData = encrypted.Length, pbData = pinned.AddrOfPinnedObject() };
+        DATA_BLOB outBlob = default;
+        try
+        {
+            if (!CryptUnprotectData(ref inBlob, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, CryptProtectUiForbidden, out outBlob))
+            {
+                return string.Empty;
+            }
+            byte[] raw = new byte[outBlob.cbData];
+            Marshal.Copy(outBlob.pbData, raw, 0, outBlob.cbData);
+            return Encoding.UTF8.GetString(raw);
+        }
+        catch
+        {
+            return string.Empty;
+        }
+        finally
+        {
+            pinned.Free();
+            if (outBlob.pbData != IntPtr.Zero)
+            {
+                _ = LocalFree(outBlob.pbData);
+            }
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DATA_BLOB
+    {
+        public int cbData;
+        public IntPtr pbData;
+    }
+
+    [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CryptProtectData(
+        ref DATA_BLOB pDataIn,
+        string? szDataDescr,
+        IntPtr pOptionalEntropy,
+        IntPtr pvReserved,
+        IntPtr pPromptStruct,
+        uint dwFlags,
+        out DATA_BLOB pDataOut);
+
+    [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CryptUnprotectData(
+        ref DATA_BLOB pDataIn,
+        IntPtr ppszDataDescr,
+        IntPtr pOptionalEntropy,
+        IntPtr pvReserved,
+        IntPtr pPromptStruct,
+        uint dwFlags,
+        out DATA_BLOB pDataOut);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr LocalFree(IntPtr hMem);
 }
 
 /// <summary>
@@ -190,7 +340,7 @@ public sealed class NetworkLibraryService
         ".mp3", ".flac", ".wav", ".aac", ".ogg", ".m4a", ".opus", ".iso", ".strm"
     };
 
-    public async Task<NetworkConnectionTestResult> TestConnectionAsync(
+    public static async Task<NetworkConnectionTestResult> TestConnectionAsync(
         NetworkServerProfile server,
         CancellationToken ct = default)
     {
@@ -225,7 +375,7 @@ public sealed class NetworkLibraryService
         }
     }
 
-    public async Task<IReadOnlyList<RemoteMediaItem>> BrowseAsync(
+    public static async Task<IReadOnlyList<RemoteMediaItem>> BrowseAsync(
         NetworkServerProfile server,
         string? relativePathOrParentId = null,
         CancellationToken ct = default)
@@ -357,7 +507,7 @@ public sealed class NetworkLibraryService
         return items;
     }
 
-    private static IReadOnlyList<RemoteMediaItem> EnumerateSmbShares(string hostUnc)
+    private static List<RemoteMediaItem> EnumerateSmbShares(string hostUnc)
     {
         var shares = new List<RemoteMediaItem>();
         IntPtr bufPtr = IntPtr.Zero;
@@ -393,7 +543,14 @@ public sealed class NetworkLibraryService
         }
         finally
         {
-            if (bufPtr != IntPtr.Zero) NetApiBufferFree(bufPtr);
+            if (bufPtr != IntPtr.Zero)
+            {
+                int freeStatus = NetApiBufferFree(bufPtr);
+                if (freeStatus != 0)
+                {
+                    AppLogger.Info($"NetApiBufferFree returned {freeStatus}");
+                }
+            }
         }
 
         return shares.OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase).ToList();
@@ -409,7 +566,11 @@ public sealed class NetworkLibraryService
                 lpRemoteName = uncPath
             };
             // Best-effort connect; ignore ERROR_SESSION_CREDENTIAL_CONFLICT (1219) or already connected (85)
-            _ = WNetAddConnection2W(ref nr, password, username, 0);
+            int rc = WNetAddConnection2W(ref nr, password, username, 0);
+            if (rc != 0 && rc != 85 && rc != 1219)
+            {
+                AppLogger.Info($"WNetAddConnection2W for {uncPath} returned code {rc}");
+            }
         }
         catch (Exception ex)
         {
@@ -461,7 +622,7 @@ public sealed class NetworkLibraryService
     // =========================================================================
     // WebDAV (Alist / NAS / Synology / fnOS)
     // =========================================================================
-    private async Task<IReadOnlyList<RemoteMediaItem>> BrowseWebDavAsync(
+    private static async Task<IReadOnlyList<RemoteMediaItem>> BrowseWebDavAsync(
         NetworkServerProfile server,
         string? targetUrl,
         CancellationToken ct)
@@ -530,11 +691,17 @@ public sealed class NetworkLibraryService
 
             long size = 0;
             var lenStr = prop?.Element(dav + "getcontentlength")?.Value;
-            if (!string.IsNullOrWhiteSpace(lenStr)) long.TryParse(lenStr, out size);
+            if (!string.IsNullOrWhiteSpace(lenStr) && long.TryParse(lenStr, System.Globalization.CultureInfo.InvariantCulture, out var parsedSize))
+            {
+                size = parsedSize;
+            }
 
             DateTimeOffset mod = DateTimeOffset.MinValue;
             var modStr = prop?.Element(dav + "getlastmodified")?.Value;
-            if (!string.IsNullOrWhiteSpace(modStr)) DateTimeOffset.TryParse(modStr, out mod);
+            if (!string.IsNullOrWhiteSpace(modStr) && DateTimeOffset.TryParse(modStr, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var parsedMod))
+            {
+                mod = parsedMod;
+            }
 
             results.Add(new RemoteMediaItem
             {
@@ -570,7 +737,7 @@ public sealed class NetworkLibraryService
     // =========================================================================
     // Emby / Jellyfin (Username + Password login OR API Key + real posters)
     // =========================================================================
-    private async Task<IReadOnlyList<RemoteMediaItem>> BrowseEmbyJellyfinAsync(
+    private static async Task<IReadOnlyList<RemoteMediaItem>> BrowseEmbyJellyfinAsync(
         NetworkServerProfile server,
         string? parentId,
         CancellationToken ct)
@@ -685,9 +852,11 @@ public sealed class NetworkLibraryService
             }
 
             DateTimeOffset mod = DateTimeOffset.MinValue;
-            if (el.TryGetProperty("DateCreated", out var dcP) && dcP.ValueKind == JsonValueKind.String)
+            if (el.TryGetProperty("DateCreated", out var dcP) &&
+                dcP.ValueKind == JsonValueKind.String &&
+                DateTimeOffset.TryParse(dcP.GetString(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var parsedDc))
             {
-                DateTimeOffset.TryParse(dcP.GetString(), out mod);
+                mod = parsedDc;
             }
 
             string posterUrl = string.Empty;
