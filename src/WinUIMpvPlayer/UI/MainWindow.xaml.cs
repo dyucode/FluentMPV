@@ -3552,21 +3552,13 @@ public sealed partial class MainWindow : Window
 
     private void ApplyThemeMode(string mode, bool save)
     {
-        RootGrid.RequestedTheme = mode switch
-        {
-            "dark" => ElementTheme.Dark,
-            "light" => ElementTheme.Light,
-            _ => ElementTheme.Default
-        };
+        // Locked to Cinema Dark Mode across the entire app for consistent contrast & frosted glass legibility
+        RootGrid.RequestedTheme = ElementTheme.Dark;
 
         if (save)
         {
-            _settingsStore.Current.ThemeMode = mode;
+            _settingsStore.Current.ThemeMode = "dark";
             _settingsStore.Save();
-            if (_isWelcomeTargetVisible && WelcomeOverlay.Visibility == Visibility.Visible)
-            {
-                AnimateElementOpacity(WelcomeOverlay, 0.84f, 1.0f, 220);
-            }
         }
 
         UpdateTitleBarThemeColors();
@@ -3575,17 +3567,11 @@ public sealed partial class MainWindow : Window
 
     private void ApplyOverlayThemeHarmony()
     {
-        // Cinema Dimming: over a playing video, top chrome and modal overlays always use
-        // Dark frosted Acrylic so they blend seamlessly into the cinema frame even in Day mode.
-        // On the Welcome screen, the entire UI (titlebar, hero, glass shelf, modals) follows ThemeMode.
-        bool isCinemaMode = !_isWelcomeTargetVisible && _engine.HasMedia;
-        var target = isCinemaMode ? ElementTheme.Dark : RootGrid.RequestedTheme;
-
-        TopChrome.RequestedTheme = target;
-        SettingsOverlay.RequestedTheme = target;
-        AboutOverlay.RequestedTheme = target;
-        LicensesOverlay.RequestedTheme = target;
-        NetworkLibraryOverlay.RequestedTheme = target;
+        TopChrome.RequestedTheme = ElementTheme.Dark;
+        SettingsOverlay.RequestedTheme = ElementTheme.Dark;
+        AboutOverlay.RequestedTheme = ElementTheme.Dark;
+        LicensesOverlay.RequestedTheme = ElementTheme.Dark;
+        NetworkLibraryOverlay.RequestedTheme = ElementTheme.Dark;
     }
 
     private void UpdateTitleBarThemeColors()

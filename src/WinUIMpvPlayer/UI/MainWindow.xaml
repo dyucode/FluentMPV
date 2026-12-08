@@ -1240,7 +1240,7 @@
             Width="288"
             Margin="0,14,14,14"
             CornerRadius="12"
-            Background="{StaticResource DrawerAcrylicBrush}"
+            Background="{ThemeResource DrawerAcrylicBrush}"
             BorderBrush="{StaticResource GlassBorderBrush}"
             BorderThickness="1"
             Visibility="Collapsed"
@@ -1628,9 +1628,9 @@
 
                     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0,0,8,0">
                         <StackPanel Spacing="14">
-                            <!-- Appearance: Day / Night / System + Custom Accent Color -->
-                            <TextBlock Text="外观与主题" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource FmMutedTextBrush}" />
-                            <ComboBox x:Name="SetThemeModeCombo" Header="主题模式 (Day / Night)" HorizontalAlignment="Stretch" SelectionChanged="SettingsThemeMode_Changed">
+                            <!-- Appearance: Custom Accent Color (locked to Cinema Dark Mode for now) -->
+                            <TextBlock Text="外观与强调色" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource FmMutedTextBrush}" />
+                            <ComboBox x:Name="SetThemeModeCombo" Header="主题模式 (Day / Night)" HorizontalAlignment="Stretch" Visibility="Collapsed" SelectionChanged="SettingsThemeMode_Changed">
                                 <ComboBoxItem Content="跟随系统 (默认)" Tag="system" />
                                 <ComboBoxItem Content="深色模式 (Night)" Tag="dark" />
                                 <ComboBoxItem Content="浅色模式 (Day)" Tag="light" />
