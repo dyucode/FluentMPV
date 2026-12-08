@@ -7,9 +7,9 @@
     <AssemblyName>FluentMPV</AssemblyName>
     <Product>FluentMPV</Product>
     <Title>FluentMPV</Title>
-    <Version>1.5.0</Version>
-    <AssemblyVersion>1.5.0.0</AssemblyVersion>
-    <FileVersion>1.5.0.0</FileVersion>
+    <Version>1.1.0</Version>
+    <AssemblyVersion>1.1.0.0</AssemblyVersion>
+    <FileVersion>1.1.0.0</FileVersion>
     <Description>Modern Windows 11 cinema video player built with WinUI 3, Acrylic &amp; LGPL libmpv. 100% Ad-Free &amp; Zero Telemetry.</Description>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>..\..\assets\FluentMPV.ico</ApplicationIcon>
