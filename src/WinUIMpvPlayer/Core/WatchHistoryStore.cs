@@ -130,6 +130,15 @@ public sealed class WatchHistoryStore
         }
     }
 
+    public void ClearAll()
+    {
+        lock (_sync)
+        {
+            _entries.Clear();
+            PersistUnlocked();
+        }
+    }
+
     private static bool IsPlayableEntry(string path)
     {
         if (path.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||

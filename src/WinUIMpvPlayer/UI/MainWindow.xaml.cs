@@ -69,7 +69,6 @@ public sealed partial class MainWindow : Window
     private readonly DispatcherQueueTimer _statsTimer;
     private readonly DispatcherQueueTimer _debugTimer;
     private readonly DispatcherQueueTimer _osdTimer;
-    private readonly DispatcherQueueTimer _ambientLerpTimer;
     private readonly DispatcherQueueTimer _subLiftTimer;
     private readonly DispatcherQueueTimer _letterboxTimer;
     private readonly DispatcherQueueTimer _singleTapTimer;
@@ -93,13 +92,6 @@ public sealed partial class MainWindow : Window
     private string _activeSubtitleMode = "dual";
     private string _activeColorPreset = "original";
 
-    // Ambient Glow state (§4.1: 8-12Hz GPU sample -> 650ms smooth interpolation)
-    private AmbientGlowMode _ambientMode = AmbientGlowMode.Soft;
-    private int _ambientIntensity = 78;
-    private readonly object _ambientLock = new();
-    private AmbientQuadColors _targetAmbientColors = AmbientQuadColors.Default;
-    private AmbientQuadColors _currentAmbientColors = AmbientQuadColors.Default;
-    private long _lastAmbientTickMs;
 
     // Smart Subtitle Lift animation state (§2.2 & §4.5: 380ms cubic-bezier)
     private double _subMarginCurrent = 22;
@@ -190,12 +182,6 @@ public sealed partial class MainWindow : Window
         _osdTimer.IsRepeating = false;
         _osdTimer.Tick += (_, _) => HideOsdAnimated();
 
-        // §4.1 Smooth 650ms 4-quadrant ambient color interpolation timer (~30fps while active)
-        _ambientLerpTimer = DispatcherQueue.CreateTimer();
-        _ambientLerpTimer.Interval = TimeSpan.FromMilliseconds(33);
-        _ambientLerpTimer.IsRepeating = true;
-        _ambientLerpTimer.Tick += (_, _) => StepAmbientColorInterpolation();
-
         // §4.5 Smooth 380ms Smart Subtitle Lift timer
         _subLiftTimer = DispatcherQueue.CreateTimer();
         _subLiftTimer.Interval = TimeSpan.FromMilliseconds(16);
@@ -226,7 +212,10 @@ public sealed partial class MainWindow : Window
         // Catch even handled pointer moves anywhere in the window so OSC reliably wakes up
         RootGrid.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler(RootGrid_PointerMoved), true);
 
-        VideoView.AmbientFrameSampled += OnVideoAmbientFrameSampled;
+        _welcomeThumbTimer = DispatcherQueue.CreateTimer();
+        _welcomeThumbTimer.Interval = TimeSpan.FromSeconds(3);
+        _welcomeThumbTimer.IsRepeating = false;
+        _welcomeThumbTimer.Tick += (_, _) => RequestNextWelcomeThumbnail();
 
         InitializeEngine();
         Activated += MainWindow_Activated;
@@ -337,12 +326,16 @@ public sealed partial class MainWindow : Window
         var hcBg = new SolidColorBrush(Colors.Black);
         var hcBorder = new SolidColorBrush(Colors.White);
 
-        foreach (var surface in new[] { FloatingOsc, SubPopover, SettingsPopover, StatsForNerdsOverlay, OsdFeedbackPill, SeekPreviewCard })
+        foreach (var surface in new[] { FloatingOsc, SubPopover, SettingsPopover, OsdFeedbackPill, SeekPreviewCard })
         {
             surface.Background = hc ? hcBg : glassBg;
             surface.BorderBrush = hc ? hcBorder : glassBorder;
             surface.BorderThickness = new Thickness(hc ? 2 : 1);
         }
+
+        StatsForNerdsOverlay.Background = hc ? hcBg : Application.Current.Resources["StatsGlassBrush"] as Brush;
+        StatsForNerdsOverlay.BorderBrush = hc ? hcBorder : glassBorder;
+        StatsForNerdsOverlay.BorderThickness = new Thickness(hc ? 2 : 1);
 
         SideDrawer.Background = hc ? hcBg : drawerBg;
         SideDrawer.BorderBrush = hc ? hcBorder : glassBorder;
@@ -401,12 +394,17 @@ public sealed partial class MainWindow : Window
             InitStatusText.Visibility = Visibility.Visible;
         }
 
+        BuildWelcomeHints();
+        VideoView.AmbientSamplingEnabled = false;
+
         if (_initialFiles.Length > 0)
         {
+            SetWelcomeVisible(false);
             OpenPaths(_initialFiles);
         }
         else
         {
+            SetWelcomeVisible(true);
             RefreshRecentHistory();
         }
 
@@ -494,8 +492,7 @@ public sealed partial class MainWindow : Window
 
     private void MainWindow_Closed(object sender, WindowEventArgs args)
     {
-        VideoView.AmbientFrameSampled -= OnVideoAmbientFrameSampled;
-        _ambientLerpTimer.Stop();
+        StopWelcomeThumbnails();
         _subLiftTimer.Stop();
         _letterboxTimer.Stop();
         _singleTapTimer.Stop();
@@ -511,13 +508,6 @@ public sealed partial class MainWindow : Window
         _thumbnailService.Dispose();
         VideoView.Dispose();
         _engine.Dispose();
-    }
-
-    private void RefreshRecentHistory()
-    {
-        var recent = _history.GetRecent(4);
-        RecentHistoryList.ItemsSource = recent;
-        RecentHistorySection.Visibility = recent.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void SaveCurrentHistory(bool force = false)
@@ -616,89 +606,10 @@ public sealed partial class MainWindow : Window
         return 3.0 * invU * invU * u * y1 + 3.0 * invU * u * u * y2 + u * u * u;
     }
 
-    // =========================================================================
-    // §4.1 Real-Time 4-Quadrant Dynamic Ambient Glow Engine
-    // =========================================================================
-    private void OnVideoAmbientFrameSampled(byte[] rgba576)
-    {
-        if (_ambientMode == AmbientGlowMode.Off)
-        {
-            return;
-        }
-
-        var sampled = AmbientGlowEngine.ExtractFrom16x9Rgba(rgba576, _ambientMode);
-        lock (_ambientLock)
-        {
-            _targetAmbientColors = sampled;
-        }
-    }
-
+    // Ambient glow was removed in 2.0 (user feedback): GPU edge sampling stays permanently off.
     private void UpdateAmbientGlowState()
     {
-        if (!_isConstructed || _ambientLerpTimer == null)
-        {
-            return;
-        }
-        bool shouldRun = _ambientMode != AmbientGlowMode.Off &&
-                         _engine.HasMedia &&
-                         !_engine.IsAudioOnly &&
-                         !_isPipMode;
-
-        VideoView.AmbientSamplingEnabled = shouldRun;
-
-        if (!shouldRun)
-        {
-            _ambientLerpTimer.Stop();
-            AmbientGlowContainer.Opacity = 0;
-            AmbientGlowContainer.Visibility = Visibility.Collapsed;
-            return;
-        }
-
-        AmbientGlowContainer.Visibility = Visibility.Visible;
-        double modeBoost = _ambientMode == AmbientGlowMode.Vivid ? 0.84 : 0.64;
-        AmbientGlowContainer.Opacity = Math.Clamp((_ambientIntensity / 100.0) * modeBoost, 0.0, 0.92);
-
-        if (!_ambientLerpTimer.IsRunning)
-        {
-            _lastAmbientTickMs = Environment.TickCount64;
-            _ambientLerpTimer.Start();
-        }
-    }
-
-    private void StepAmbientColorInterpolation()
-    {
-        if (_ambientMode == AmbientGlowMode.Off || !_engine.HasMedia)
-        {
-            _ambientLerpTimer.Stop();
-            return;
-        }
-
-        long now = Environment.TickCount64;
-        double dtSec = Math.Clamp((now - _lastAmbientTickMs) / 1000.0, 0.005, 0.25);
-        _lastAmbientTickMs = now;
-
-        AmbientQuadColors target;
-        lock (_ambientLock)
-        {
-            target = _targetAmbientColors;
-        }
-
-        // §2.2 & §4.1: 650ms smooth color interpolation across all 4 quadrants
-        _currentAmbientColors = AmbientGlowEngine.InterpolateSmooth(_currentAmbientColors, target, dtSec, 0.65);
-
-        byte alpha = _ambientMode == AmbientGlowMode.Vivid ? (byte)168 : (byte)132;
-        GlowTLStop.Color = Windows.UI.Color.FromArgb(alpha, _currentAmbientColors.TopLeft.R, _currentAmbientColors.TopLeft.G, _currentAmbientColors.TopLeft.B);
-        GlowTRStop.Color = Windows.UI.Color.FromArgb(alpha, _currentAmbientColors.TopRight.R, _currentAmbientColors.TopRight.G, _currentAmbientColors.TopRight.B);
-        GlowBLStop.Color = Windows.UI.Color.FromArgb(alpha, _currentAmbientColors.BottomLeft.R, _currentAmbientColors.BottomLeft.G, _currentAmbientColors.BottomLeft.B);
-        GlowBRStop.Color = Windows.UI.Color.FromArgb(alpha, _currentAmbientColors.BottomRight.R, _currentAmbientColors.BottomRight.G, _currentAmbientColors.BottomRight.B);
-
-        if (_isStatsForNerdsVisible)
-        {
-            SwatchTL.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, _currentAmbientColors.TopLeft.R, _currentAmbientColors.TopLeft.G, _currentAmbientColors.TopLeft.B));
-            SwatchTR.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, _currentAmbientColors.TopRight.R, _currentAmbientColors.TopRight.G, _currentAmbientColors.TopRight.B));
-            SwatchBL.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, _currentAmbientColors.BottomLeft.R, _currentAmbientColors.BottomLeft.G, _currentAmbientColors.BottomLeft.B));
-            SwatchBR.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, _currentAmbientColors.BottomRight.R, _currentAmbientColors.BottomRight.G, _currentAmbientColors.BottomRight.B));
-        }
+        VideoView.AmbientSamplingEnabled = false;
     }
 
     // =========================================================================
@@ -991,7 +902,7 @@ public sealed partial class MainWindow : Window
         DispatcherQueue.TryEnqueue(() =>
         {
             _subDelayTotal = 0;
-            WelcomeOverlay.Visibility = Visibility.Collapsed;
+            SetWelcomeVisible(false);
             UpdateAudioModeOverlay();
             _engine.RefreshChapters();
             RefreshDynamicStreamBadge();
@@ -1539,7 +1450,7 @@ public sealed partial class MainWindow : Window
 
         TitleText.Text = entry.DisplayName;
         ToolTipService.SetToolTip(TitleText, entry.DisplayName);
-        WelcomeOverlay.Visibility = Visibility.Collapsed;
+        SetWelcomeVisible(false);
         UpdatePlaylistSummary();
         CrashDiagnostics.RecordBreadcrumb("UI", "INFO", $"PlayPlaylistIndex({index}): {entry.DisplayName}");
         _engine.LoadFile(entry.PathOrUrl);
@@ -2498,7 +2409,7 @@ public sealed partial class MainWindow : Window
         }
         else
         {
-            AlwaysOnTopPillBtn.Background = Application.Current.Resources["HeaderPillAcrylicBrush"] as Brush;
+            AlwaysOnTopPillBtn.Background = Application.Current.Resources["OsdPillBrush"] as Brush;
             var fg = new SolidColorBrush(Windows.UI.Color.FromArgb(228, 255, 255, 255));
             AlwaysOnTopPillBtn.Foreground = fg;
             AlwaysOnTopPillIcon.Foreground = fg;
@@ -2838,54 +2749,6 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void AmbientModePill_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is Button btn && btn.Tag is string modeTag)
-        {
-            SetAmbientModeByTag(modeTag, notify: true);
-        }
-    }
-
-    private void SetAmbientModeByTag(string modeTag, bool notify)
-    {
-        _ambientMode = modeTag switch
-        {
-            "vivid" => AmbientGlowMode.Vivid,
-            "off" => AmbientGlowMode.Off,
-            _ => AmbientGlowMode.Soft
-        };
-
-        _settingsStore.Current.AmbientMode = modeTag;
-        _settingsStore.Save();
-
-        UpdateOptionPillHighlight(AmbientSoftBtn, _ambientMode == AmbientGlowMode.Soft);
-        UpdateOptionPillHighlight(AmbientVividBtn, _ambientMode == AmbientGlowMode.Vivid);
-        UpdateOptionPillHighlight(AmbientOffBtn, _ambientMode == AmbientGlowMode.Off);
-
-        UpdateAmbientGlowState();
-
-        if (notify)
-        {
-            string label = _ambientMode switch
-            {
-                AmbientGlowMode.Vivid => "环境光：影院增强",
-                AmbientGlowMode.Off => "环境光：已关闭 (零功耗)",
-                _ => "环境光：柔和融合"
-            };
-            ShowOsd("\uE790", label);
-        }
-    }
-
-    private void AmbientIntensitySlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
-    {
-        if (!_isConstructed || _isUpdatingSettingsUi || AmbientIntensityText == null) return;
-        _ambientIntensity = (int)Math.Round(e.NewValue);
-        AmbientIntensityText.Text = $"{_ambientIntensity}%";
-        _settingsStore.Current.AmbientIntensity = _ambientIntensity;
-        _settingsStore.Save();
-        UpdateAmbientGlowState();
-    }
-
     // --- Right 288px Slide-Over Drawer (§2.2 320ms slide + §4.6.3 Chapters & Queue) ---
     private void ChaptersDrawerButton_Click(object sender, RoutedEventArgs e) => ToggleDrawer(0);
     private void TracksDrawerButton_Click(object sender, RoutedEventArgs e) => ToggleDrawer(1);
@@ -3200,78 +3063,12 @@ public sealed partial class MainWindow : Window
             _lastCpuSampleUtc = DateTimeOffset.MinValue;
             RefreshStatsForNerds();
             _statsTimer.Start();
-            ShowOsd("\uE9D9", "实时播放信息：已开启");
+            ShowOsd("\uE9D9", "播放信息：已开启");
         }
         else
         {
             _statsTimer.Stop();
-            ShowOsd("\uE9D9", "实时播放信息：已关闭");
-        }
-    }
-
-    private void RefreshStatsForNerds()
-    {
-        if (!_isStatsForNerdsVisible)
-        {
-            _statsTimer.Stop();
-            return;
-        }
-
-        double cpuPct = 0;
-        double ramMB = 0;
-        try
-        {
-            using var proc = System.Diagnostics.Process.GetCurrentProcess();
-            ramMB = proc.WorkingSet64 / (1024.0 * 1024.0);
-            var nowUtc = DateTimeOffset.UtcNow;
-            var curCpu = proc.TotalProcessorTime;
-            if (_lastCpuSampleUtc != DateTimeOffset.MinValue)
-            {
-                var wallMs = (nowUtc - _lastCpuSampleUtc).TotalMilliseconds;
-                if (wallMs > 50)
-                {
-                    var cpuMs = (curCpu - _lastCpuTime).TotalMilliseconds;
-                    cpuPct = Math.Clamp(cpuMs / (wallMs * Environment.ProcessorCount) * 100.0, 0, 100);
-                }
-            }
-            _lastCpuSampleUtc = nowUtc;
-            _lastCpuTime = curCpu;
-        }
-        catch
-        {
-            // Ignore transient process query failures
-        }
-
-        var stats = _engine.GetStatsSnapshot(cpuPct, ramMB);
-        NerdDecoderText.Text = stats.DecoderDisplayText;
-        NerdDecoderText.Foreground = new SolidColorBrush(
-            stats.IsHardwareDecoding
-                ? Windows.UI.Color.FromArgb(255, 110, 231, 183)
-                : Windows.UI.Color.FromArgb(255, 251, 191, 36));
-        NerdResFpsText.Text = stats.ResolutionAndFpsText;
-        NerdVideoCodecText.Text = stats.VideoCodecLine;
-        NerdAudioCodecText.Text = stats.AudioCodecLine;
-        NerdColorText.Text = stats.ColorFormatLine;
-        NerdDropSyncText.Text = stats.DroppedAndSyncLine;
-        NerdCacheText.Text = stats.CacheLine;
-        NerdPerfText.Text = stats.SystemPerfLine;
-
-        SwatchTL.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, _currentAmbientColors.TopLeft.R, _currentAmbientColors.TopLeft.G, _currentAmbientColors.TopLeft.B));
-        SwatchTR.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, _currentAmbientColors.TopRight.R, _currentAmbientColors.TopRight.G, _currentAmbientColors.TopRight.B));
-        SwatchBL.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, _currentAmbientColors.BottomLeft.R, _currentAmbientColors.BottomLeft.G, _currentAmbientColors.BottomLeft.B));
-        SwatchBR.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, _currentAmbientColors.BottomRight.R, _currentAmbientColors.BottomRight.G, _currentAmbientColors.BottomRight.B));
-
-        if (_engine.VideoWidth > 0 && _engine.VideoHeight > 0)
-        {
-            EngineInfoText.Text = $"libmpv · {_engine.VideoWidth}×{_engine.VideoHeight} · {stats.DecoderDisplayText}";
-        }
-    }
-
-    private void RecentHistoryList_ItemClick(object sender, ItemClickEventArgs e)
-    {
-        if (e.ClickedItem is WatchHistoryEntry entry)
-        {
-            OpenPaths(new[] { entry.Path });
+            ShowOsd("\uE9D9", "播放信息：已关闭");
         }
     }
 
@@ -3637,19 +3434,6 @@ public sealed partial class MainWindow : Window
                 ShaderManager.ProfileClarityBoost => 3,
                 _ => 0
             };
-
-            _ambientIntensity = Math.Clamp(s.AmbientIntensity, 0, 100);
-            AmbientIntensitySlider.Value = _ambientIntensity;
-            AmbientIntensityText.Text = $"{_ambientIntensity}%";
-            _ambientMode = s.AmbientMode switch
-            {
-                "vivid" => AmbientGlowMode.Vivid,
-                "off" => AmbientGlowMode.Off,
-                _ => AmbientGlowMode.Soft
-            };
-            UpdateOptionPillHighlight(AmbientSoftBtn, _ambientMode == AmbientGlowMode.Soft);
-            UpdateOptionPillHighlight(AmbientVividBtn, _ambientMode == AmbientGlowMode.Vivid);
-            UpdateOptionPillHighlight(AmbientOffBtn, _ambientMode == AmbientGlowMode.Off);
 
             bool pillSub = string.Equals(s.SubtitleAppearance, "pill", StringComparison.OrdinalIgnoreCase);
             UpdateOptionPillHighlight(SubStyleCleanBtn, !pillSub);
@@ -4122,12 +3906,9 @@ public sealed partial class MainWindow : Window
                 videoSwitches++;
                 await Task.Delay(700);
 
-                // Exercise Dynamic Ambient Glow modes (Soft -> Vivid -> Off -> Soft)
-                SetAmbientModeByTag("vivid", notify: true);
-                await Task.Delay(180);
-                SetAmbientModeByTag("off", notify: true);
+                // Exercise the playback info panel live refresh (graphs + codec telemetry)
+                RefreshStatsForNerds();
                 await Task.Delay(120);
-                SetAmbientModeByTag("soft", notify: true);
 
                 // Exercise Fullscreen <-> Windowed transitions
                 for (int f = 0; f < 4; f++)

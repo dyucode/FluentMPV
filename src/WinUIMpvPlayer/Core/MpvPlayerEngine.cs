@@ -730,6 +730,13 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
             DroppedFrames = GetPropertyInt64("frame-drop-count") + GetPropertyInt64("decoder-frame-drop-count"),
             AvSyncSeconds = GetPropertyDouble("avsync"),
             CacheAheadSeconds = GetPropertyDouble("demuxer-cache-duration"),
+            ColorGamma = MpvNative.GetPropertyString(_mpvHandle, "video-params/gamma") ?? string.Empty,
+            DisplayWidth = (int)GetPropertyInt64("video-out-params/dw"),
+            DisplayHeight = (int)GetPropertyInt64("video-out-params/dh"),
+            EstimatedFrameNumber = GetPropertyInt64("estimated-frame-number"),
+            DisplayFps = GetPropertyDouble("display-fps"),
+            CacheSpeedBytesPerSec = GetPropertyDouble("cache-speed"),
+            CurrentVo = MpvNative.GetPropertyString(_mpvHandle, "current-vo") ?? string.Empty,
             ProcessCpuPercent = processCpuPercent,
             ProcessMemoryMB = processMemoryMB
         };
