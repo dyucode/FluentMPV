@@ -28,7 +28,7 @@ public sealed unsafe class MpvGlRenderHost : IDisposable
 
     private NativeWindow? _hiddenWindow;
     private IGraphicsContext? _glContext;
-    private IBindingsContext? _bindingsContext;
+    private GLFWBindingsContext? _bindingsContext;
 
     private IDXGIFactory2* _dxgiFactory;
     private ID3D11Device* _d3dDevice;
@@ -42,6 +42,10 @@ public sealed unsafe class MpvGlRenderHost : IDisposable
     private int _colorRboHandle;
     private int _depthRboHandle;
     private nint _dxInteropColorHandle;
+
+    // Tiny 16x9 persistent GPU offscreen FBO for §4.1 9Hz Ambient Glow downsampling (576 bytes readback)
+    private int _ambientFboHandle;
+    private int _ambientRboHandle;
 
     // Pre-allocated single-element array to avoid per-frame managed heap allocations
     private readonly nint[] _interopLockArray = new nint[1];
@@ -125,6 +129,16 @@ public sealed unsafe class MpvGlRenderHost : IDisposable
         }
 
         _fboHandle = GL.GenFramebuffer();
+
+        // Allocate tiny 16x9 RGBA8 offscreen FBO once for zero-stutter GPU ambient color downsampling
+        _ambientFboHandle = GL.GenFramebuffer();
+        _ambientRboHandle = GL.GenRenderbuffer();
+        GL.BindRenderbuffer(RenderbufferTarget.Renderbuffer, _ambientRboHandle);
+        GL.RenderbufferStorage(RenderbufferTarget.Renderbuffer, RenderbufferStorage.Rgba8, AmbientGlowEngine.SampleWidth, AmbientGlowEngine.SampleHeight);
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, _ambientFboHandle);
+        GL.FramebufferRenderbuffer(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0, RenderbufferTarget.Renderbuffer, _ambientRboHandle);
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+        GL.BindRenderbuffer(RenderbufferTarget.Renderbuffer, 0);
     }
 
     public nint GetProcAddress(string name)
@@ -368,6 +382,40 @@ public sealed unsafe class MpvGlRenderHost : IDisposable
         return true;
     }
 
+    /// <summary>
+    /// Downsamples the active GPU video FBO into the 16x9 offscreen target via hardware linear blit
+    /// and reads back only 576 bytes. Must be called between RenderFrame() and EndFrame().
+    /// </summary>
+    public bool TrySampleAmbient16x9Rgba(byte[] dest576)
+    {
+        if (!_isLocked || _ambientFboHandle == 0 || dest576.Length < AmbientGlowEngine.BufferByteLength || PixelWidth < 8 || PixelHeight < 8)
+        {
+            return false;
+        }
+
+        GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer, _fboHandle);
+        GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer, _ambientFboHandle);
+        GL.BlitFramebuffer(
+            0, 0, PixelWidth, PixelHeight,
+            0, 0, AmbientGlowEngine.SampleWidth, AmbientGlowEngine.SampleHeight,
+            ClearBufferMask.ColorBufferBit,
+            BlitFramebufferFilter.Linear);
+
+        GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer, _ambientFboHandle);
+        fixed (byte* p = dest576)
+        {
+            GL.ReadPixels(
+                0, 0,
+                AmbientGlowEngine.SampleWidth,
+                AmbientGlowEngine.SampleHeight,
+                OpenTK.Graphics.OpenGL.PixelFormat.Rgba,
+                PixelType.UnsignedByte,
+                (nint)p);
+        }
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+        return true;
+    }
+
     public void EndFrame()
     {
         if (!IsReady)
@@ -413,6 +461,18 @@ public sealed unsafe class MpvGlRenderHost : IDisposable
         {
             _glContext?.MakeCurrent();
             ReleasePersistentTargets();
+
+            if (_ambientFboHandle != 0)
+            {
+                GL.DeleteFramebuffer(_ambientFboHandle);
+                _ambientFboHandle = 0;
+            }
+
+            if (_ambientRboHandle != 0)
+            {
+                GL.DeleteRenderbuffer(_ambientRboHandle);
+                _ambientRboHandle = 0;
+            }
 
             if (_fboHandle != 0)
             {

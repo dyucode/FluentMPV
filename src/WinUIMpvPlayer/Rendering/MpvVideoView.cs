@@ -39,6 +39,12 @@ public sealed class MpvVideoView : Grid, IDisposable
     public bool IsRenderInitialized { get; private set; }
     public string? InitializationError { get; private set; }
     public long TotalFramesRendered { get; private set; }
+    public bool AmbientSamplingEnabled { get; set; } = true;
+
+    private readonly byte[] _ambientRgbaBuffer = new byte[AmbientGlowEngine.BufferByteLength];
+    private long _lastAmbientSampleTickMs;
+
+    public event Action<byte[]>? AmbientFrameSampled;
 
     public MpvVideoView()
     {
@@ -258,6 +264,20 @@ public sealed class MpvVideoView : Grid, IDisposable
                 {
                     _engine.RenderFrame(_renderHost.FboHandle, _renderHost.PixelWidth, _renderHost.PixelHeight);
                     TotalFramesRendered++;
+
+                    // §4.1 Throttled ~9Hz (110ms) GPU 16x9 ambient color readback (576 bytes, zero 4K readback)
+                    if (AmbientSamplingEnabled && AmbientFrameSampled != null)
+                    {
+                        long nowTick = Environment.TickCount64;
+                        if (nowTick - _lastAmbientSampleTickMs >= 110)
+                        {
+                            _lastAmbientSampleTickMs = nowTick;
+                            if (_renderHost.TrySampleAmbient16x9Rgba(_ambientRgbaBuffer))
+                            {
+                                AmbientFrameSampled.Invoke(_ambientRgbaBuffer);
+                            }
+                        }
+                    }
                     if (!_loggedFirstFrame && _engine.HasMedia)
                     {
                         _loggedFirstFrame = true;

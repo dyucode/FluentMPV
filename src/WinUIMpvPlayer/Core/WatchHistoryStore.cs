@@ -27,7 +27,9 @@ public sealed class WatchHistoryEntry
     {
         if (double.IsNaN(sec) || sec < 0) return "00:00";
         var ts = TimeSpan.FromSeconds(sec);
-        return ts.TotalHours >= 1 ? ts.ToString(@"h\:mm\:ss") : ts.ToString(@"mm\:ss");
+        return ts.TotalHours >= 1
+            ? ts.ToString(@"h\:mm\:ss", System.Globalization.CultureInfo.InvariantCulture)
+            : ts.ToString(@"mm\:ss", System.Globalization.CultureInfo.InvariantCulture);
     }
 }
 
@@ -126,6 +128,15 @@ public sealed class WatchHistoryStore
                     .ToList();
             }
 
+            PersistUnlocked();
+        }
+    }
+
+    public void ClearAll()
+    {
+        lock (_sync)
+        {
+            _entries.Clear();
             PersistUnlocked();
         }
     }

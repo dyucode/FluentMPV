@@ -34,6 +34,14 @@ public sealed class PlaybackStatsSnapshot
     public double CacheAheadSeconds { get; init; }
     public double ProcessCpuPercent { get; init; }
     public double ProcessMemoryMB { get; init; }
+    public string ColorGamma { get; init; } = string.Empty;
+    public int DisplayWidth { get; init; }
+    public int DisplayHeight { get; init; }
+    public long EstimatedFrameNumber { get; init; }
+    public double DisplayFps { get; init; }
+    public double CacheSpeedBytesPerSec { get; init; }
+    public string CurrentVo { get; init; } = string.Empty;
+    public string ContainerFormat => FileFormat;
 
     public bool IsHardwareDecoding =>
         !string.IsNullOrWhiteSpace(HwdecCurrent) &&

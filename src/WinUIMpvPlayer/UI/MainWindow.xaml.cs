@@ -1,11 +1,16 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
+using System.Numerics;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Dispatching;
+using DispatcherQueueTimer = Microsoft.UI.Dispatching.DispatcherQueueTimer;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -15,6 +20,7 @@ using Windows.Media;
 using Windows.Storage;
 using Windows.Storage.Pickers;
 using Windows.System;
+using Windows.UI.ViewManagement;
 using WinRT.Interop;
 using WinUIMpvPlayer.Core;
 
@@ -33,6 +39,14 @@ public sealed partial class MainWindow : Window
         ".mp3", ".flac", ".wav", ".aac", ".ogg", ".m4a", ".opus"
     };
 
+    private static readonly double[] QuickSpeedSteps = { 0.5, 1.0, 1.25, 1.5, 2.0 };
+    private static readonly double[] FineSpeedSteps = { 0.5, 0.75, 1.0, 1.25, 1.5, 2.0 };
+    private static readonly string[] SubtitleModeCycle = { "dual", "zh", "en", "off" };
+
+    // Idle auto-hide intervals (§4.4: 2.8s inside window, 0.7s on pointer leave)
+    private static readonly TimeSpan WindowIdleTimeout = TimeSpan.FromSeconds(2.8);
+    private static readonly TimeSpan WindowLeaveTimeout = TimeSpan.FromSeconds(0.7);
+
     private readonly MpvPlayerEngine _engine = new();
     private readonly AppSettingsStore _settingsStore = new();
     private readonly NetworkServerStore _serverStore = new();
@@ -41,30 +55,65 @@ public sealed partial class MainWindow : Window
     private readonly SeekbarThumbnailService _thumbnailService = new();
     private readonly PlaybackSeekController _seekController = new();
     private readonly OscVisibilityController _oscController = new();
+    private readonly AccessibilitySettings _accessibilitySettings = new();
     private readonly ObservableCollection<PlaylistEntry> _playlist = new();
     private readonly Stack<(string? Key, string Label)> _remoteNavStack = new();
+    private readonly List<Border> _timelineSegmentFills = new();
+    private readonly List<(double Start, double End)> _timelineSegmentRanges = new();
+
     private NetworkServerProfile? _activeRemoteServer;
     private string? _latestReleaseDownloadUrl;
-    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _autoHideTimer;
-    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _cursorWakeTimer;
-    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _statsTimer;
-    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _debugTimer;
-    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _osdTimer;
+
+    private readonly DispatcherQueueTimer _autoHideTimer;
+    private readonly DispatcherQueueTimer _cursorWakeTimer;
+    private readonly DispatcherQueueTimer _statsTimer;
+    private readonly DispatcherQueueTimer _debugTimer;
+    private readonly DispatcherQueueTimer _osdTimer;
+    private readonly DispatcherQueueTimer _subLiftTimer;
+    private readonly DispatcherQueueTimer _letterboxTimer;
+    private readonly DispatcherQueueTimer _singleTapTimer;
 
     private AppWindow? _appWindow;
     private nint _hwnd;
     private SystemMediaTransportControls? _smtc;
     private WriteableBitmap? _seekPreviewBitmap;
     private int _activePreviewBucket = -1;
-    private bool _isHoveringSeekSlider;
+    private bool _isHoveringSeekBar;
+    private bool _isScrubbingTimeline;
+    private double _scrubTargetSeconds;
+
     private bool _isUpdatingSettingsUi;
+    private readonly bool _isConstructed;
     private bool _isStatsForNerdsVisible;
+    private bool _isForcedHidden;
+    private bool _isDrawerOpen;
+    private Border? _activePopover;
+    private bool _isWidescreen239;
+    private string _activeSubtitleMode = "dual";
+    private string _activeColorPreset = "original";
+
+
+    // Smart Subtitle Lift animation state (§2.2 & §4.5: 380ms cubic-bezier)
+    private double _subMarginCurrent = 22;
+    private double _subMarginFrom = 22;
+    private double _subMarginTo = 22;
+    private long _subLiftStartTickMs;
+    private int _lastSentSubMargin = -1;
+
+    // 2.39:1 Letterbox animation state (§3.2 L3: 0% <-> 12.5%, 350ms cubic-bezier)
+    private double _letterboxRatioCurrent;
+    private double _letterboxRatioFrom;
+    private double _letterboxRatioTo;
+    private long _letterboxStartTickMs;
+
     private int _brandLogoTapCount;
     private long _lastBrandLogoTapTickMs;
     private TimeSpan _lastCpuTime;
     private DateTimeOffset _lastCpuSampleUtc = DateTimeOffset.MinValue;
     private IReadOnlyList<TrackItem> _cachedAudioTracks = Array.Empty<TrackItem>();
     private IReadOnlyList<TrackItem> _cachedSubTracks = Array.Empty<TrackItem>();
+    private IReadOnlyList<ChapterItem> _chapters = Array.Empty<ChapterItem>();
+    private int _activeChapterIndex = -1;
     private int _currentPlaylistIndex = -1;
     private string? _currentMediaPath;
     private double? _pendingResumeSeconds;
@@ -73,7 +122,6 @@ public sealed partial class MainWindow : Window
     private int _lastDisplayedPosSec = -1;
     private int _lastDisplayedDurSec = -1;
     private int _folderScanGeneration;
-    private bool _isUpdatingSeekSlider;
     private bool _isUpdatingVolumeSlider;
     private bool _isUpdatingTrackCombos;
     private bool _isUpdatingVideoControls;
@@ -91,49 +139,89 @@ public sealed partial class MainWindow : Window
         _stressTestDir = stressTestDir;
         InitializeComponent();
 
+        // Enable GPU Composition translation on animated chrome elements (§2.2)
+        ElementCompositionPreview.SetIsTranslationEnabled(TopChrome, true);
+        ElementCompositionPreview.SetIsTranslationEnabled(BottomChromeContainer, true);
+        ElementCompositionPreview.SetIsTranslationEnabled(SideDrawer, true);
+        ElementCompositionPreview.SetIsTranslationEnabled(CinemaSeekThumb, true);
+        ElementCompositionPreview.GetElementVisual(CinemaSeekThumb).CenterPoint = new Vector3(7f, 7f, 0f);
+        ElementCompositionPreview.SetIsTranslationEnabled(SubPopover, true);
+        ElementCompositionPreview.SetIsTranslationEnabled(SettingsPopover, true);
+        ElementCompositionPreview.SetIsTranslationEnabled(OsdFeedbackPill, true);
+
+        SetElementScaleImmediate(CinemaSeekThumb, 0f);
+
         ConfigureWindowChrome();
 
         _autoHideTimer = DispatcherQueue.CreateTimer();
-        _autoHideTimer.Interval = TimeSpan.FromSeconds(2.4);
+        _autoHideTimer.Interval = WindowIdleTimeout;
         _autoHideTimer.IsRepeating = false;
         _autoHideTimer.Tick += (_, _) => HideChromeIfIdle();
 
         // Lightweight 120ms Win32 cursor wake fallback (only active while OSC is hidden during playback)
-        // Guarantees the floating OSC ALWAYS comes back on mouse movement even if SwapChainPanel swallows PointerMoved.
         _cursorWakeTimer = DispatcherQueue.CreateTimer();
         _cursorWakeTimer.Interval = TimeSpan.FromMilliseconds(120);
         _cursorWakeTimer.IsRepeating = true;
         _cursorWakeTimer.Tick += (_, _) => PollCursorForOscWake();
 
-        // Stats for Nerds live telemetry timer (only runs while overlay is visible -> 0% overhead when closed)
+        // Telemetry HUD timer (0% overhead when closed)
         _statsTimer = DispatcherQueue.CreateTimer();
         _statsTimer.Interval = TimeSpan.FromMilliseconds(500);
         _statsTimer.IsRepeating = true;
         _statsTimer.Tick += (_, _) => RefreshStatsForNerds();
 
-        // Hidden Debug Console refresh timer (only runs while Hidden Debug Mode HUD is visible)
+        // Hidden Debug Console timer
         _debugTimer = DispatcherQueue.CreateTimer();
         _debugTimer.Interval = TimeSpan.FromMilliseconds(400);
         _debugTimer.IsRepeating = true;
         _debugTimer.Tick += (_, _) => RefreshDebugOverlay();
 
+        // §4.7 Center transient HUD: 720ms auto-dissolve
         _osdTimer = DispatcherQueue.CreateTimer();
-        _osdTimer.Interval = TimeSpan.FromSeconds(1.25);
+        _osdTimer.Interval = TimeSpan.FromMilliseconds(720);
         _osdTimer.IsRepeating = false;
-        _osdTimer.Tick += (_, _) => OsdFeedbackPill.Opacity = 0;
+        _osdTimer.Tick += (_, _) => HideOsdAnimated();
+
+        // §4.5 Smooth 380ms Smart Subtitle Lift timer
+        _subLiftTimer = DispatcherQueue.CreateTimer();
+        _subLiftTimer.Interval = TimeSpan.FromMilliseconds(16);
+        _subLiftTimer.IsRepeating = true;
+        _subLiftTimer.Tick += (_, _) => StepSubtitleLiftAnimation();
+
+        // §3.2 L3 Smooth 350ms 2.39:1 Letterbox height animation timer
+        _letterboxTimer = DispatcherQueue.CreateTimer();
+        _letterboxTimer.Interval = TimeSpan.FromMilliseconds(16);
+        _letterboxTimer.IsRepeating = true;
+        _letterboxTimer.Tick += (_, _) => StepLetterboxAnimation();
+
+        // Disambiguates single-click Play/Pause from double-click Fullscreen (§3.2 L5)
+        _singleTapTimer = DispatcherQueue.CreateTimer();
+        _singleTapTimer.Interval = TimeSpan.FromMilliseconds(190);
+        _singleTapTimer.IsRepeating = false;
+        _singleTapTimer.Tick += (_, _) =>
+        {
+            if (_engine.HasMedia)
+            {
+                _engine.TogglePause();
+                ShowOsd(_engine.IsPaused ? "\uE768" : "\uE769", _engine.IsPaused ? "播放" : "已暂停");
+            }
+        };
 
         PlaylistListView.ItemsSource = _playlist;
 
-        // Track SeekSlider pointer press/release for smooth scrubbing
-        SeekSlider.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => _seekController.BeginDrag()), true);
-        SeekSlider.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, _) => FinishSeekDrag()), true);
         // Catch even handled pointer moves anywhere in the window so OSC reliably wakes up
         RootGrid.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler(RootGrid_PointerMoved), true);
+
+        _welcomeThumbTimer = DispatcherQueue.CreateTimer();
+        _welcomeThumbTimer.Interval = TimeSpan.FromSeconds(6);
+        _welcomeThumbTimer.IsRepeating = false;
+        _welcomeThumbTimer.Tick += (_, _) => RequestNextWelcomeThumbnail();
 
         InitializeEngine();
         Activated += MainWindow_Activated;
         Closed += MainWindow_Closed;
         RootGrid.Loaded += MainWindow_Loaded;
+        _isConstructed = true;
     }
 
     private void ConfigureWindowChrome()
@@ -141,14 +229,14 @@ public sealed partial class MainWindow : Window
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
 
-        // Apply Windows 11 Mica backdrop on empty state
+        // §2.1 Apply Windows 11 Mica backdrop for non-playback surfaces
         try
         {
             SystemBackdrop = new MicaBackdrop { Kind = Microsoft.UI.Composition.SystemBackdrops.MicaKind.BaseAlt };
         }
         catch
         {
-            // Fallback to solid dark background if Mica unavailable
+            // Fallback to dark surface if Mica is unavailable
         }
 
         _hwnd = WindowNative.GetWindowHandle(this);
@@ -157,7 +245,10 @@ public sealed partial class MainWindow : Window
 
         if (_appWindow != null)
         {
-            _appWindow.Resize(new SizeInt32(1440, 860));
+            double dpiScale = SystemIntegration.GetDpiScale(_hwnd);
+            _appWindow.Resize(new SizeInt32(
+                (int)Math.Round(1360 * dpiScale),
+                (int)Math.Round(820 * dpiScale)));
 
             var iconPath = Path.Combine(AppContext.BaseDirectory, "FluentMPV.ico");
             if (File.Exists(iconPath))
@@ -165,18 +256,118 @@ public sealed partial class MainWindow : Window
                 _appWindow.SetIcon(iconPath);
             }
 
+            _appWindow.Changed += AppWindow_Changed;
+
             if (AppWindowTitleBar.IsCustomizationSupported())
             {
                 var tb = _appWindow.TitleBar;
                 tb.ExtendsContentIntoTitleBar = true;
                 tb.ButtonBackgroundColor = Colors.Transparent;
                 tb.ButtonInactiveBackgroundColor = Colors.Transparent;
-                tb.ButtonHoverBackgroundColor = Windows.UI.Color.FromArgb(40, 255, 255, 255);
-                tb.ButtonPressedBackgroundColor = Windows.UI.Color.FromArgb(70, 255, 255, 255);
-                tb.ButtonForegroundColor = Windows.UI.Color.FromArgb(230, 255, 255, 255);
-                tb.ButtonInactiveForegroundColor = Windows.UI.Color.FromArgb(140, 255, 255, 255);
+                tb.ButtonHoverBackgroundColor = Windows.UI.Color.FromArgb(36, 255, 255, 255);
+                tb.ButtonPressedBackgroundColor = Windows.UI.Color.FromArgb(64, 255, 255, 255);
+                tb.ButtonForegroundColor = Windows.UI.Color.FromArgb(236, 255, 255, 255);
+                tb.ButtonInactiveForegroundColor = Windows.UI.Color.FromArgb(130, 255, 255, 255);
             }
         }
+    }
+
+    private void AppWindow_Changed(AppWindow sender, AppWindowChangedEventArgs args)
+    {
+        if (!args.DidPresenterChange) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            var kind = sender.Presenter.Kind;
+            if (_isPipMode && kind != AppWindowPresenterKind.CompactOverlay)
+            {
+                _isPipMode = false;
+                PipIcon.Glyph = "\uE8A7";
+                PipOverlay.Visibility = Visibility.Collapsed;
+                double scale = RootGrid.XamlRoot?.RasterizationScale ?? SystemIntegration.GetDpiScale(_hwnd);
+                sender.Resize(new SizeInt32((int)Math.Round(1360 * scale), (int)Math.Round(820 * scale)));
+                UpdateWindowDragRectangles();
+                ShowChrome();
+            }
+            if (_isFullscreen && kind != AppWindowPresenterKind.FullScreen)
+            {
+                _isFullscreen = false;
+                FullscreenIcon.Glyph = "\uE740";
+                TopUtilityPills.Margin = new Thickness(0, 5, 144, 0);
+                UpdateWindowDragRectangles();
+            }
+        });
+    }
+
+    /// <summary>
+    /// §4.2 & §6.4 Dynamically updates Win11 custom drag rectangles across DPI changes and window resizes,
+    /// excluding right-side utility pills and native Snap Layouts caption buttons.
+    /// </summary>
+    private void UpdateWindowDragRectangles()
+    {
+        if (_appWindow == null || !AppWindowTitleBar.IsCustomizationSupported())
+        {
+            return;
+        }
+
+        if (_isFullscreen || _isPipMode || RootGrid.ActualWidth <= 200)
+        {
+            return;
+        }
+
+        try
+        {
+            double scale = RootGrid.XamlRoot?.RasterizationScale ?? SystemIntegration.GetDpiScale(_hwnd);
+            double pillsWidth = TopUtilityPills.ActualWidth > 0 ? TopUtilityPills.ActualWidth + 24 : 210;
+            double excludedRightDip = 148 + pillsWidth;
+            int dragWidthPx = Math.Max(80, (int)Math.Round((RootGrid.ActualWidth - excludedRightDip) * scale));
+            int dragHeightPx = (int)Math.Round(48 * scale);
+
+            _appWindow.TitleBar.SetDragRectangles(new[]
+            {
+                new RectInt32(0, 0, dragWidthPx, dragHeightPx)
+            });
+        }
+        catch
+        {
+            // Ignore transient resize/presenter transition failures
+        }
+    }
+
+    /// <summary>
+    /// §6.4 Accessibility fallback: switches glass borders/surfaces to solid high-contrast colors when Windows High Contrast is enabled.
+    /// </summary>
+    private void ApplyHighContrastAccessibilityFallback()
+    {
+        bool hc = false;
+        try
+        {
+            hc = _accessibilitySettings.HighContrast;
+        }
+        catch
+        {
+            // Fallback to default Acrylic glass when WinRT UIViewSettings is unavailable
+        }
+        var glassBg = Application.Current.Resources["OscAcrylicBrush"] as Brush;
+        var drawerBg = Application.Current.Resources["DrawerAcrylicBrush"] as Brush;
+        var glassBorder = Application.Current.Resources["GlassBorderBrush"] as Brush;
+
+        var hcBg = new SolidColorBrush(Colors.Black);
+        var hcBorder = new SolidColorBrush(Colors.White);
+
+        foreach (var surface in new[] { FloatingOsc, SubPopover, SettingsPopover, OsdFeedbackPill, SeekPreviewCard })
+        {
+            surface.Background = hc ? hcBg : glassBg;
+            surface.BorderBrush = hc ? hcBorder : glassBorder;
+            surface.BorderThickness = new Thickness(hc ? 2 : 1);
+        }
+
+        StatsForNerdsOverlay.Background = hc ? hcBg : Application.Current.Resources["StatsGlassBrush"] as Brush;
+        StatsForNerdsOverlay.BorderBrush = hc ? hcBorder : glassBorder;
+        StatsForNerdsOverlay.BorderThickness = new Thickness(hc ? 2 : 1);
+
+        SideDrawer.Background = hc ? hcBg : drawerBg;
+        SideDrawer.BorderBrush = hc ? hcBorder : glassBorder;
+        SideDrawer.BorderThickness = new Thickness(hc ? 2 : 1);
     }
 
     private void InitializeEngine()
@@ -191,6 +382,7 @@ public sealed partial class MainWindow : Window
             _engine.TitleChanged += OnEngineTitleChanged;
             _engine.VideoSizeChanged += OnEngineVideoSizeChanged;
             _engine.TracksChanged += OnEngineTracksChanged;
+            _engine.ChaptersChanged += OnEngineChaptersChanged;
             _engine.BufferingChanged += OnEngineBufferingChanged;
             _engine.FileLoaded += OnEngineFileLoaded;
             _engine.MediaEnded += OnEngineMediaEnded;
@@ -199,28 +391,59 @@ public sealed partial class MainWindow : Window
             VideoView.AttachEngine(_engine);
             SyncUiFromSettings();
             _engine.ApplyPersistedSettings(_settingsStore.Current);
+            ApplySubtitleAppearance(_settingsStore.Current.SubtitleAppearance, notify: false);
+            RebuildTimelineSegments();
         }
         catch (Exception ex)
         {
-            InitStatusText.Text = $"libmpv initialization failed: {ex.Message}\nRun scripts/fetch-libmpv.ps1 to download libmpv-2.dll.";
+            InitStatusText.Text = $"libmpv 初始化失败: {ex.Message}\n请运行 scripts/fetch-libmpv.ps1 获取 LGPL libmpv-2.dll。";
             InitStatusText.Visibility = Visibility.Visible;
         }
     }
 
     private void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
+        ApplyHighContrastAccessibilityFallback();
+        UpdateWindowDragRectangles();
+
+        // §6.1 Microsoft Store compliance: hide self-updater & arbitrary external CLI runner in packaged MSIX mode
+        if (StoreSandboxAccess.IsPackagedApp)
+        {
+            CheckUpdatesBtn.Visibility = Visibility.Collapsed;
+            SetPluginSection.Visibility = Visibility.Collapsed;
+            RunSubtitlePluginBtn.Visibility = Visibility.Collapsed;
+        }
+
+        LgplNoticeTextBlock.Text = StoreSandboxAccess.GetLgplOpenSourceNoticeText();
+
         if (!string.IsNullOrEmpty(VideoView.InitializationError))
         {
-            InitStatusText.Text = $"GPU Renderer Error: {VideoView.InitializationError}";
+            InitStatusText.Text = $"GPU 渲染器错误: {VideoView.InitializationError}";
             InitStatusText.Visibility = Visibility.Visible;
+        }
+
+        VideoView.AmbientSamplingEnabled = false;
+        RootGrid.ActualThemeChanged += (_, _) =>
+        {
+            UpdateTitleBarThemeColors();
+            ApplyOverlayThemeHarmony();
+        };
+        ApplyThemeMode(_settingsStore.Current.ThemeMode, save: false);
+        ApplyAccentColor(_settingsStore.Current.AccentColor, save: false);
+        var ver = typeof(MainWindow).Assembly.GetName().Version;
+        if (ver != null)
+        {
+            AboutVersionText.Text = $"版本 {ver.Major}.{ver.Minor}.{ver.Build} · Windows 11 原生版 (x64)";
         }
 
         if (_initialFiles.Length > 0)
         {
+            SetWelcomeVisible(false);
             OpenPaths(_initialFiles);
         }
         else
         {
+            SetWelcomeVisible(true);
             RefreshRecentHistory();
         }
 
@@ -228,8 +451,8 @@ public sealed partial class MainWindow : Window
             _hwnd,
             onPlay: () => DispatcherQueue.TryEnqueue(() => _engine.SetPaused(false)),
             onPause: () => DispatcherQueue.TryEnqueue(() => _engine.SetPaused(true)),
-            onNext: () => DispatcherQueue.TryEnqueue(() => NextItemButton_Click(this, new RoutedEventArgs())),
-            onPrevious: () => DispatcherQueue.TryEnqueue(() => PrevItemButton_Click(this, new RoutedEventArgs())));
+            onNext: () => DispatcherQueue.TryEnqueue(() => NextChapterOrTrack_Click(this, new RoutedEventArgs())),
+            onPrevious: () => DispatcherQueue.TryEnqueue(() => PrevChapterOrTrack_Click(this, new RoutedEventArgs())));
 
         _ = LoadBrandImageAsync();
         RootGrid.Focus(FocusState.Programmatic);
@@ -245,6 +468,18 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void RootGrid_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        UpdateWindowDragRectangles();
+        UpdateTimelineVisualProgress(_isScrubbingTimeline ? _scrubTargetSeconds : _engine.Position, _engine.Duration);
+        if (_letterboxRatioCurrent > 0.0001)
+        {
+            double barHeight = Math.Max(0, e.NewSize.Height * _letterboxRatioCurrent);
+            LetterboxTopBar.Height = barHeight;
+            LetterboxBottomBar.Height = barHeight;
+        }
+    }
+
     private async Task LoadBrandImageAsync()
     {
         try
@@ -252,9 +487,10 @@ public sealed partial class MainWindow : Window
             var pngPath = Path.Combine(AppContext.BaseDirectory, "FluentMPV.png");
             if (!File.Exists(pngPath)) return;
             using var fs = File.OpenRead(pngPath);
-            var bmp = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage();
+            var bmp = new BitmapImage();
             await bmp.SetSourceAsync(fs.AsRandomAccessStream());
             WelcomeBrandImage.Source = bmp;
+            AboutBrandImage.Source = bmp;
         }
         catch (Exception ex)
         {
@@ -284,14 +520,22 @@ public sealed partial class MainWindow : Window
             _cursorWakeTimer.Stop();
             SystemIntegration.SetCursorHidden(false);
         }
-        else if (_engine.HasMedia && !_oscController.IsChromeVisible)
+        else
         {
-            ShowChrome();
+            ApplyHighContrastAccessibilityFallback();
+            if (_engine.HasMedia && !_oscController.IsChromeVisible && !_isForcedHidden)
+            {
+                ShowChrome();
+            }
         }
     }
 
     private void MainWindow_Closed(object sender, WindowEventArgs args)
     {
+        StopWelcomeThumbnails();
+        _subLiftTimer.Stop();
+        _letterboxTimer.Stop();
+        _singleTapTimer.Stop();
         _cursorWakeTimer.Stop();
         _statsTimer.Stop();
         _debugTimer.Stop();
@@ -304,13 +548,6 @@ public sealed partial class MainWindow : Window
         _thumbnailService.Dispose();
         VideoView.Dispose();
         _engine.Dispose();
-    }
-
-    private void RefreshRecentHistory()
-    {
-        var recent = _history.GetRecent(4);
-        RecentHistoryList.ItemsSource = recent;
-        RecentHistorySection.Visibility = recent.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void SaveCurrentHistory(bool force = false)
@@ -332,19 +569,211 @@ public sealed partial class MainWindow : Window
         _history.SaveProgress(_currentMediaPath, title, _engine.Position, _engine.Duration);
     }
 
-    // --- Engine Event Handlers ---
+    // =========================================================================
+    // §2.2 Windows.UI.Composition Cubic-Bezier Micro-Animations
+    // =========================================================================
+    private static void AnimateElementOpacityAndOffset(
+        UIElement element,
+        float targetOpacity,
+        Vector3 fromOffset,
+        Vector3 toOffset,
+        int durationMs,
+        bool setFromOffset = false)
+    {
+        var visual = ElementCompositionPreview.GetElementVisual(element);
+        var compositor = visual.Compositor;
+        var easing = compositor.CreateCubicBezierEasingFunction(new Vector2(0.22f, 1.0f), new Vector2(0.36f, 1.0f));
+        var duration = TimeSpan.FromMilliseconds(durationMs);
+
+        var opacityAnim = compositor.CreateScalarKeyFrameAnimation();
+        opacityAnim.Duration = duration;
+        opacityAnim.InsertKeyFrame(1.0f, targetOpacity, easing);
+        visual.StartAnimation("Opacity", opacityAnim);
+
+        var transAnim = compositor.CreateVector3KeyFrameAnimation();
+        transAnim.Duration = duration;
+        if (setFromOffset)
+        {
+            transAnim.InsertKeyFrame(0.0f, fromOffset);
+        }
+        transAnim.InsertKeyFrame(1.0f, toOffset, easing);
+        visual.StartAnimation("Translation", transAnim);
+    }
+
+    private static void AnimateElementOpacity(UIElement element, float fromOpacity, float toOpacity, int durationMs)
+    {
+        var visual = ElementCompositionPreview.GetElementVisual(element);
+        var compositor = visual.Compositor;
+        var easing = compositor.CreateCubicBezierEasingFunction(new Vector2(0.22f, 1.0f), new Vector2(0.36f, 1.0f));
+        var anim = compositor.CreateScalarKeyFrameAnimation();
+        anim.Duration = TimeSpan.FromMilliseconds(durationMs);
+        anim.InsertKeyFrame(0.0f, fromOpacity);
+        anim.InsertKeyFrame(1.0f, toOpacity, easing);
+        visual.StartAnimation("Opacity", anim);
+    }
+
+    private static void AnimateElementElasticScale(UIElement element, float targetScale, int durationMs)
+    {
+        var visual = ElementCompositionPreview.GetElementVisual(element);
+        var compositor = visual.Compositor;
+        // §2.2 Elastic micro-interaction curve: CubicBezier((0.34, 1.56), (0.64, 1.0))
+        var elastic = compositor.CreateCubicBezierEasingFunction(new Vector2(0.34f, 1.56f), new Vector2(0.64f, 1.0f));
+        var scaleAnim = compositor.CreateVector3KeyFrameAnimation();
+        scaleAnim.Duration = TimeSpan.FromMilliseconds(durationMs);
+        scaleAnim.InsertKeyFrame(1.0f, new Vector3(targetScale, targetScale, 1.0f), elastic);
+        visual.StartAnimation("Scale", scaleAnim);
+    }
+
+    private static void SetElementScaleImmediate(UIElement element, float scale)
+    {
+        var visual = ElementCompositionPreview.GetElementVisual(element);
+        visual.Scale = new Vector3(scale, scale, 1.0f);
+    }
+
+    private static void SetElementTranslationXImmediate(UIElement element, float x)
+    {
+        var visual = ElementCompositionPreview.GetElementVisual(element);
+        visual.Properties.InsertVector3("Translation", new Vector3(x, 0f, 0f));
+    }
+
+    /// <summary>
+    /// Evaluates CubicBezier((0.22, 1.0), (0.36, 1.0)) at normalized time t in [0..1]
+    /// for smooth 380ms Smart Subtitle Lift and 350ms Letterbox transitions.
+    /// </summary>
+    private static double EvaluateStandardEaseOut(double t)
+    {
+        t = Math.Clamp(t, 0.0, 1.0);
+        // Newton-Raphson solve for x(u) = t with P1=(0.22, 1.0), P2=(0.36, 1.0)
+        const double x1 = 0.22, y1 = 1.0, x2 = 0.36, y2 = 1.0;
+        double u = t;
+        for (int i = 0; i < 6; i++)
+        {
+            double inv = 1.0 - u;
+            double bx = 3.0 * inv * inv * u * x1 + 3.0 * inv * u * u * x2 + u * u * u;
+            double dbx = 3.0 * inv * inv * x1 + 6.0 * inv * u * (x2 - x1) + 3.0 * u * u * (1.0 - x2);
+            if (Math.Abs(dbx) < 1e-6) break;
+            u = Math.Clamp(u - (bx - t) / dbx, 0.0, 1.0);
+        }
+        double invU = 1.0 - u;
+        return 3.0 * invU * invU * u * y1 + 3.0 * invU * u * u * y2 + u * u * u;
+    }
+
+    // Ambient glow was removed in 2.0 (user feedback): GPU edge sampling stays permanently off.
+    private void UpdateAmbientGlowState()
+    {
+        VideoView.AmbientSamplingEnabled = false;
+    }
+
+    // =========================================================================
+    // §4.5 Smart Subtitle Lift (380ms Smooth Avoidance)
+    // =========================================================================
+    private void AnimateSubtitleLift(bool chromeVisible)
+    {
+        if (!_engine.IsInitialized)
+        {
+            return;
+        }
+
+        int baseMargin = Math.Clamp(_settingsStore.Current.SubtitleMarginY, 12, 80);
+        double target = chromeVisible && _engine.HasMedia && !_isPipMode
+            ? Math.Max(96, baseMargin + 74)
+            : baseMargin;
+
+        if (Math.Abs(target - _subMarginTo) < 0.5)
+        {
+            return;
+        }
+
+        _subMarginFrom = _subMarginCurrent;
+        _subMarginTo = target;
+        _subLiftStartTickMs = Environment.TickCount64;
+        if (!_subLiftTimer.IsRunning)
+        {
+            _subLiftTimer.Start();
+        }
+    }
+
+    private void StepSubtitleLiftAnimation()
+    {
+        double elapsedMs = Environment.TickCount64 - _subLiftStartTickMs;
+        double t = Math.Clamp(elapsedMs / 380.0, 0.0, 1.0);
+        double eased = EvaluateStandardEaseOut(t);
+        _subMarginCurrent = _subMarginFrom + (_subMarginTo - _subMarginFrom) * eased;
+
+        int rounded = (int)Math.Round(_subMarginCurrent);
+        if (rounded != _lastSentSubMargin)
+        {
+            _lastSentSubMargin = rounded;
+            _engine.SetSubtitleMarginY(rounded);
+        }
+
+        if (t >= 1.0)
+        {
+            _subLiftTimer.Stop();
+        }
+    }
+
+    // =========================================================================
+    // §3.2 L3 2.39:1 Widescreen Cinema Letterbox Bars (0% <-> 12.5%, 350ms)
+    // =========================================================================
+    private void SetWidescreen239Mode(bool enable239, bool notify = true)
+    {
+        _isWidescreen239 = enable239;
+        _letterboxRatioFrom = _letterboxRatioCurrent;
+        _letterboxRatioTo = enable239 ? 0.125 : 0.0;
+        _letterboxStartTickMs = Environment.TickCount64;
+        if (!_letterboxTimer.IsRunning)
+        {
+            _letterboxTimer.Start();
+        }
+
+        UpdateOptionPillHighlight(PopAspect169, !enable239);
+        UpdateOptionPillHighlight(PopAspect239, enable239);
+
+        if (notify)
+        {
+            ShowOsd("\uE799", enable239 ? "画幅：2.39:1 宽银幕" : "画幅：16:9 原比例");
+        }
+    }
+
+    private void StepLetterboxAnimation()
+    {
+        double elapsedMs = Environment.TickCount64 - _letterboxStartTickMs;
+        double t = Math.Clamp(elapsedMs / 350.0, 0.0, 1.0);
+        double eased = EvaluateStandardEaseOut(t);
+        _letterboxRatioCurrent = _letterboxRatioFrom + (_letterboxRatioTo - _letterboxRatioFrom) * eased;
+
+        double h = Math.Max(0, RootGrid.ActualHeight * _letterboxRatioCurrent);
+        LetterboxTopBar.Height = h;
+        LetterboxBottomBar.Height = h;
+
+        if (t >= 1.0)
+        {
+            _letterboxTimer.Stop();
+        }
+    }
+
+    // =========================================================================
+    // Engine Event Handlers
+    // =========================================================================
     private void OnEnginePauseChanged(bool isPaused)
     {
         DispatcherQueue.TryEnqueue(() =>
         {
-            PlayPauseIcon.Glyph = isPaused ? "\uE768" : "\uE769";
+            string glyph = isPaused ? "\uE768" : "\uE769";
+            PlayPauseIcon.Glyph = glyph;
+            PipPlayPauseIcon.Glyph = glyph;
+
             SystemIntegration.SetKeepDisplayAwake(_engine.HasMedia && !isPaused);
             SystemIntegration.UpdateSmtcMetadata(_smtc, TitleText.Text, isPaused, _engine.HasMedia);
 
             if (isPaused)
             {
                 SaveCurrentHistory(force: true);
-                ShowChrome(keepVisible: true);
+                if (!_isForcedHidden)
+                {
+                    ShowChrome(keepVisible: true);
+                }
             }
             else
             {
@@ -358,44 +787,53 @@ public sealed partial class MainWindow : Window
         DispatcherQueue.TryEnqueue(() =>
         {
             var now = DateTimeOffset.UtcNow;
-            if (duration > 0 && _seekController.ShouldAcceptEnginePosition(position, now))
+            if (duration > 0 && !_isScrubbingTimeline && _seekController.ShouldAcceptEnginePosition(position, now))
             {
-                _isUpdatingSeekSlider = true;
-                if (Math.Abs(SeekSlider.Maximum - duration) > 0.05)
-                {
-                    SeekSlider.Maximum = duration;
-                }
-                SeekSlider.Value = Math.Clamp(position, 0, duration);
-                _isUpdatingSeekSlider = false;
-
-                int posSec = (int)position;
-                if (posSec != _lastDisplayedPosSec)
-                {
-                    _lastDisplayedPosSec = posSec;
-                    CurrentTimeText.Text = FormatTime(position);
-                }
+                UpdateTimelineVisualProgress(position, duration);
+                UpdateTimeReadout(position, duration);
+                UpdateActiveChapterBadge(position);
             }
-            else if (!_seekController.IsDragging && _seekController.PendingTargetSeconds is double pending)
+            else if (!_isScrubbingTimeline && _seekController.PendingTargetSeconds is double pending && duration > 0)
             {
-                int pendingSec = (int)pending;
-                if (pendingSec != _lastDisplayedPosSec)
-                {
-                    _lastDisplayedPosSec = pendingSec;
-                    CurrentTimeText.Text = FormatTime(pending);
-                }
+                UpdateTimelineVisualProgress(pending, duration);
+                UpdateTimeReadout(pending, duration);
             }
 
-            if (duration > 0)
+            if (duration > 0 && _isPipMode && PipSeekHost.ActualWidth > 0)
+            {
+                PipSeekFill.Width = Math.Clamp(position / duration, 0.0, 1.0) * PipSeekHost.ActualWidth;
+            }
+
+            SaveCurrentHistory(force: false);
+        });
+    }
+
+    private void UpdateTimeReadout(double position, double duration)
+    {
+        int posSec = (int)Math.Max(0, position);
+        if (posSec != _lastDisplayedPosSec)
+        {
+            _lastDisplayedPosSec = posSec;
+            CurrentTimeText.Text = FormatTime(position);
+        }
+
+        if (duration > 0)
+        {
+            if (_settingsStore.Current.ShowRemainingTime)
+            {
+                double rem = Math.Max(0, duration - position);
+                DurationText.Text = $"-{FormatTime(rem)}";
+            }
+            else
             {
                 int durSec = (int)duration;
-                if (durSec != _lastDisplayedDurSec)
+                if (durSec != _lastDisplayedDurSec || DurationText.Text.StartsWith('-'))
                 {
                     _lastDisplayedDurSec = durSec;
                     DurationText.Text = FormatTime(duration);
                 }
             }
-            SaveCurrentHistory(force: false);
-        });
+        }
     }
 
     private void OnEngineVolumeChanged(double volume, bool muted)
@@ -416,7 +854,10 @@ public sealed partial class MainWindow : Window
     {
         DispatcherQueue.TryEnqueue(() =>
         {
-            SpeedLabel.Text = $"{speed:0.##}x";
+            string label = $"{speed:0.##}×";
+            SpeedLabel.Text = label;
+            PopoverSpeedReadout.Text = label;
+            SyncSpeedPills(speed);
         });
     }
 
@@ -426,6 +867,7 @@ public sealed partial class MainWindow : Window
         {
             var display = string.IsNullOrWhiteSpace(title) ? "FluentMPV" : title;
             TitleText.Text = display;
+            ToolTipService.SetToolTip(TitleText, display);
             Title = $"{display} — FluentMPV";
             SystemIntegration.UpdateSmtcMetadata(_smtc, display, _engine.IsPaused, _engine.HasMedia);
         });
@@ -435,18 +877,31 @@ public sealed partial class MainWindow : Window
     {
         DispatcherQueue.TryEnqueue(() =>
         {
+            RefreshDynamicStreamBadge();
             if (width > 0 && height > 0)
             {
-                var tier = height >= 2100 ? "4K · " : height >= 1060 ? "1080p · " : height >= 700 ? "720p · " : "";
-                ResolutionText.Text = $"{tier}{width}×{height}";
-                ResolutionBadge.Visibility = Visibility.Visible;
                 EngineInfoText.Text = $"libmpv · {width}×{height} · Hardware Decode (auto-copy)";
             }
-            else
-            {
-                ResolutionBadge.Visibility = Visibility.Collapsed;
-            }
         });
+    }
+
+    private void RefreshDynamicStreamBadge()
+    {
+        string spec = _engine.QueryDynamicSpecBadge();
+        if (!string.IsNullOrWhiteSpace(spec))
+        {
+            ResolutionText.Text = spec;
+            ResolutionBadge.Visibility = Visibility.Visible;
+        }
+        else if (_engine.VideoWidth > 0 && _engine.VideoHeight > 0)
+        {
+            ResolutionText.Text = $"{_engine.VideoWidth}×{_engine.VideoHeight}";
+            ResolutionBadge.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            ResolutionBadge.Visibility = Visibility.Collapsed;
+        }
     }
 
     private void OnEngineTracksChanged(IReadOnlyList<TrackItem> audioTracks, IReadOnlyList<TrackItem> subTracks)
@@ -458,15 +913,31 @@ public sealed partial class MainWindow : Window
             _isUpdatingTrackCombos = true;
 
             AudioTrackCombo.ItemsSource = audioTracks;
-            AudioTrackCombo.SelectedItem = audioTracks.FirstOrDefault(t => t.IsSelected) ?? audioTracks.FirstOrDefault();
+            AudioTrackCombo.SelectedItem = audioTracks.FirstOrDefault(t => t.IsSelected) ?? (audioTracks.Count > 0 ? audioTracks[0] : null);
 
             SubtitleTrackCombo.ItemsSource = subTracks;
-            SubtitleTrackCombo.SelectedItem = subTracks.FirstOrDefault(t => t.IsSelected) ?? subTracks.FirstOrDefault();
+            SubtitleTrackCombo.SelectedItem = subTracks.FirstOrDefault(t => t.IsSelected) ?? (subTracks.Count > 0 ? subTracks[0] : null);
 
             SecondarySubtitleCombo.ItemsSource = subTracks;
-            SecondarySubtitleCombo.SelectedItem = subTracks.FirstOrDefault(t => t.Id == _engine.SecondarySubtitleTrackId) ?? subTracks.FirstOrDefault();
+            SecondarySubtitleCombo.SelectedItem = subTracks.FirstOrDefault(t => t.Id == _engine.SecondarySubtitleTrackId) ?? (subTracks.Count > 0 ? subTracks[0] : null);
 
             _isUpdatingTrackCombos = false;
+
+            RebuildPopoverAudioTrackList();
+            UpdateSubtitleActiveIndicator();
+            RefreshDynamicStreamBadge();
+        });
+    }
+
+    private void OnEngineChaptersChanged(IReadOnlyList<ChapterItem> chapters)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            _chapters = chapters;
+            _activeChapterIndex = -1;
+            RebuildTimelineSegments();
+            RebuildDrawerChaptersList();
+            UpdateActiveChapterBadge(_engine.Position);
         });
     }
 
@@ -483,17 +954,27 @@ public sealed partial class MainWindow : Window
         DispatcherQueue.TryEnqueue(() =>
         {
             _subDelayTotal = 0;
-            WelcomeOverlay.Visibility = Visibility.Collapsed;
+            SetWelcomeVisible(false);
             UpdateAudioModeOverlay();
+            _engine.RefreshChapters();
+            RefreshDynamicStreamBadge();
+            RebuildTimelineSegments();
+            UpdateAmbientGlowState();
+
             SystemIntegration.SetKeepDisplayAwake(!_engine.IsPaused);
             SystemIntegration.UpdateSmtcMetadata(_smtc, TitleText.Text, _engine.IsPaused, true);
+
             if (_settingsStore.Current.AutoResumePlayback && _pendingResumeSeconds is double resumeSec && resumeSec >= 5.0)
             {
                 _pendingResumeSeconds = null;
                 _engine.SeekAbsolute(resumeSec);
-                ShowOsd("\uE81C", $"Resumed at {FormatTime(resumeSec)}");
+                ShowOsd("\uE81C", $"已恢复至 {FormatTime(resumeSec)}");
             }
-            ShowChrome(keepVisible: _engine.IsAudioOnly);
+
+            if (!_isForcedHidden)
+            {
+                ShowChrome(keepVisible: _engine.IsAudioOnly);
+            }
         });
     }
 
@@ -509,12 +990,363 @@ public sealed partial class MainWindow : Window
             else
             {
                 SystemIntegration.SetKeepDisplayAwake(false);
-                ShowChrome(keepVisible: true);
+                if (!_isForcedHidden)
+                {
+                    ShowChrome(keepVisible: true);
+                }
             }
         });
     }
 
-    // --- File & Playlist Loading ---
+    // =========================================================================
+    // §4.3 Segmented Chapter Scrubber & 176px Hover Thumbnail Preview
+    // =========================================================================
+    private void RebuildTimelineSegments()
+    {
+        TimelineSegmentsGrid.Children.Clear();
+        TimelineSegmentsGrid.ColumnDefinitions.Clear();
+        _timelineSegmentFills.Clear();
+        _timelineSegmentRanges.Clear();
+
+        double duration = _engine.Duration > 0 ? _engine.Duration : 100.0;
+
+        if (_chapters.Count > 1 && _engine.Duration > 0)
+        {
+            for (int i = 0; i < _chapters.Count; i++)
+            {
+                double start = Math.Clamp(_chapters[i].StartSeconds, 0, duration);
+                double end = i + 1 < _chapters.Count
+                    ? Math.Clamp(_chapters[i + 1].StartSeconds, start + 0.1, duration)
+                    : duration;
+                double span = Math.Max(0.2, end - start);
+
+                TimelineSegmentsGrid.ColumnDefinitions.Add(new ColumnDefinition
+                {
+                    Width = new GridLength(span, GridUnitType.Star)
+                });
+                _timelineSegmentRanges.Add((start, end));
+
+                var segTrack = CreateTimelineSegmentBorder(out var segFill);
+                Grid.SetColumn(segTrack, i);
+                TimelineSegmentsGrid.Children.Add(segTrack);
+                _timelineSegmentFills.Add(segFill);
+            }
+        }
+        else
+        {
+            TimelineSegmentsGrid.ColumnDefinitions.Add(new ColumnDefinition
+            {
+                Width = new GridLength(1, GridUnitType.Star)
+            });
+            _timelineSegmentRanges.Add((0, duration));
+
+            var segTrack = CreateTimelineSegmentBorder(out var segFill);
+            TimelineSegmentsGrid.Children.Add(segTrack);
+            _timelineSegmentFills.Add(segFill);
+        }
+
+        UpdateTimelineVisualProgress(_engine.Position, _engine.Duration);
+    }
+
+    private static Border CreateTimelineSegmentBorder(out Border fillBorder)
+    {
+        fillBorder = new Border
+        {
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            Width = 0,
+            CornerRadius = new CornerRadius(3.5),
+            Background = new SolidColorBrush(Colors.White)
+        };
+
+        return new Border
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            CornerRadius = new CornerRadius(3.5),
+            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(62, 255, 255, 255)),
+            Child = fillBorder
+        };
+    }
+
+    private void UpdateTimelineVisualProgress(double position, double duration)
+    {
+        if (duration <= 0 || CinemaSeekHost.ActualWidth <= 4)
+        {
+            SetElementTranslationXImmediate(CinemaSeekThumb, -7f);
+            foreach (var fill in _timelineSegmentFills)
+            {
+                fill.Width = 0;
+            }
+            return;
+        }
+
+        if (_timelineSegmentRanges.Count == 1)
+        {
+            _timelineSegmentRanges[0] = (0, duration);
+        }
+        else if (_chapters.Count > 1 && _timelineSegmentRanges.Count != _chapters.Count)
+        {
+            RebuildTimelineSegments();
+            return;
+        }
+
+        double clampedPos = Math.Clamp(position, 0, duration);
+        double ratio = clampedPos / duration;
+
+        for (int i = 0; i < _timelineSegmentFills.Count && i < _timelineSegmentRanges.Count; i++)
+        {
+            var parentBorder = _timelineSegmentFills[i].Parent as Border;
+            double segWidth = parentBorder?.ActualWidth ?? 0;
+            if (segWidth <= 0) continue;
+
+            var (start, end) = _timelineSegmentRanges[i];
+            double segRatio = clampedPos <= start
+                ? 0.0
+                : clampedPos >= end
+                    ? 1.0
+                    : (clampedPos - start) / Math.Max(0.01, end - start);
+
+            _timelineSegmentFills[i].Width = segWidth * segRatio;
+        }
+
+        float thumbX = (float)Math.Clamp(ratio * CinemaSeekHost.ActualWidth - 7.0, -7.0, CinemaSeekHost.ActualWidth - 7.0);
+        SetElementTranslationXImmediate(CinemaSeekThumb, thumbX);
+    }
+
+    private void UpdateActiveChapterBadge(double position)
+    {
+        var chapter = LumenMediaSpecs.FindChapterAt(_chapters, position);
+        if (chapter == null)
+        {
+            if (ChapterPill.Visibility != Visibility.Collapsed)
+            {
+                ChapterPill.Visibility = Visibility.Collapsed;
+            }
+            _activeChapterIndex = -1;
+            return;
+        }
+
+        if (chapter.Index != _activeChapterIndex)
+        {
+            _activeChapterIndex = chapter.Index;
+            ChapterPillText.Text = chapter.Title;
+            ChapterPill.Visibility = Visibility.Visible;
+            HighlightActiveDrawerChapter(chapter.Index);
+        }
+    }
+
+    private void CinemaSeekHost_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        UpdateTimelineVisualProgress(_isScrubbingTimeline ? _scrubTargetSeconds : _engine.Position, _engine.Duration);
+    }
+
+    private void CinemaSeekHost_PointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        _isHoveringSeekBar = true;
+        TimelineSegmentsGrid.Height = 7;
+        AnimateElementElasticScale(CinemaSeekThumb, 1.0f, 180);
+        UpdateSeekHoverPreview(e);
+    }
+
+    private void CinemaSeekHost_PointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (_isScrubbingTimeline && _engine.HasMedia && _engine.Duration > 0 && CinemaSeekHost.ActualWidth > 4)
+        {
+            var pt = e.GetCurrentPoint(CinemaSeekHost).Position;
+            double ratio = Math.Clamp(pt.X / CinemaSeekHost.ActualWidth, 0.0, 1.0);
+            _scrubTargetSeconds = ratio * _engine.Duration;
+            UpdateTimelineVisualProgress(_scrubTargetSeconds, _engine.Duration);
+            UpdateTimeReadout(_scrubTargetSeconds, _engine.Duration);
+            _engine.SeekAbsolute(_scrubTargetSeconds, exact: false);
+        }
+
+        if (_isHoveringSeekBar || _isScrubbingTimeline)
+        {
+            UpdateSeekHoverPreview(e);
+        }
+    }
+
+    private void CinemaSeekHost_PointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        _isHoveringSeekBar = false;
+        if (!_isScrubbingTimeline)
+        {
+            TimelineSegmentsGrid.Height = 4;
+            AnimateElementElasticScale(CinemaSeekThumb, 0.0f, 180);
+            SeekPreviewCard.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void CinemaSeekHost_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_engine.HasMedia || _engine.Duration <= 0 || CinemaSeekHost.ActualWidth <= 4)
+        {
+            return;
+        }
+
+        _isScrubbingTimeline = true;
+        _seekController.BeginDrag();
+        CinemaSeekHost.CapturePointer(e.Pointer);
+        TimelineSegmentsGrid.Height = 7;
+        AnimateElementElasticScale(CinemaSeekThumb, 1.0f, 180);
+
+        var pt = e.GetCurrentPoint(CinemaSeekHost).Position;
+        double ratio = Math.Clamp(pt.X / CinemaSeekHost.ActualWidth, 0.0, 1.0);
+        _scrubTargetSeconds = ratio * _engine.Duration;
+        UpdateTimelineVisualProgress(_scrubTargetSeconds, _engine.Duration);
+        UpdateTimeReadout(_scrubTargetSeconds, _engine.Duration);
+        _engine.SeekAbsolute(_scrubTargetSeconds, exact: true);
+        UpdateSeekHoverPreview(e);
+        ShowChrome(keepVisible: true);
+        e.Handled = true;
+    }
+
+    private void CinemaSeekHost_PointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (_isScrubbingTimeline)
+        {
+            CinemaSeekHost.ReleasePointerCapture(e.Pointer);
+            FinishTimelineScrub();
+            e.Handled = true;
+        }
+    }
+
+    private void CinemaSeekHost_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
+    {
+        if (_isScrubbingTimeline)
+        {
+            FinishTimelineScrub();
+        }
+    }
+
+    private void FinishTimelineScrub()
+    {
+        _isScrubbingTimeline = false;
+        var target = _seekController.EndDrag(_scrubTargetSeconds, _engine.Duration, DateTimeOffset.UtcNow);
+        if (target.HasValue)
+        {
+            UpdateTimelineVisualProgress(target.Value, _engine.Duration);
+            UpdateTimeReadout(target.Value, _engine.Duration);
+            _engine.SeekAbsolute(target.Value, exact: true);
+        }
+
+        if (!_isHoveringSeekBar)
+        {
+            TimelineSegmentsGrid.Height = 4;
+            AnimateElementElasticScale(CinemaSeekThumb, 0.0f, 180);
+            SeekPreviewCard.Visibility = Visibility.Collapsed;
+        }
+
+        ResetAutoHideTimer();
+    }
+
+    private void Timeline_PointerWheelChanged(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_engine.HasMedia) return;
+        int delta = e.GetCurrentPoint(CinemaSeekHost).Properties.MouseWheelDelta;
+        double step = delta > 0 ? 2.0 : -2.0;
+        PerformRelativeSeek(step);
+        ShowOsd(step > 0 ? "\uED3D" : "\uED3C", step > 0 ? "+2 秒" : "-2 秒");
+        e.Handled = true;
+    }
+
+    private void UpdateSeekHoverPreview(PointerRoutedEventArgs e)
+    {
+        if (!_engine.HasMedia || _engine.Duration <= 0 || CinemaSeekHost.ActualWidth <= 10)
+        {
+            SeekPreviewCard.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var localPt = e.GetCurrentPoint(CinemaSeekHost).Position;
+        var ratio = Math.Clamp(localPt.X / CinemaSeekHost.ActualWidth, 0.0, 1.0);
+        var hoverSec = ratio * _engine.Duration;
+        string timeText = FormatTime(hoverSec);
+        SeekPreviewTimeText.Text = timeText;
+        SeekPreviewOverlayTimeText.Text = timeText;
+
+        var hoverChapter = LumenMediaSpecs.FindChapterAt(_chapters, hoverSec);
+        if (hoverChapter != null)
+        {
+            SeekPreviewChapterText.Text = hoverChapter.Title;
+            SeekPreviewChapterText.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            SeekPreviewChapterText.Visibility = Visibility.Collapsed;
+        }
+
+        var rootPt = e.GetCurrentPoint(RootGrid).Position;
+        bool showThumb = _settingsStore.Current.SeekbarThumbnailsEnabled &&
+                         !_engine.IsAudioOnly &&
+                         SeekbarThumbnailService.CanGenerateForPath(_currentMediaPath);
+
+        SeekPreviewImageHost.Visibility = showThumb ? Visibility.Visible : Visibility.Collapsed;
+        SeekPreviewTimeText.Visibility = showThumb ? Visibility.Collapsed : Visibility.Visible;
+
+        const double cardWidth = 176.0;
+        double clampedX = Math.Clamp(rootPt.X - cardWidth / 2.0, 18.0, Math.Max(18.0, RootGrid.ActualWidth - cardWidth - 18.0));
+        SeekPreviewTranslate.X = clampedX;
+        SeekPreviewCard.Visibility = Visibility.Visible;
+
+        if (showThumb)
+        {
+            int bucket = SeekbarThumbnailService.QuantizeSeconds(hoverSec);
+            if (bucket != _activePreviewBucket)
+            {
+                _activePreviewBucket = bucket;
+                var cached = _thumbnailService.RequestThumbnail(_currentMediaPath, hoverSec);
+                if (cached != null)
+                {
+                    RenderThumbnailToImage(cached);
+                }
+            }
+        }
+    }
+
+    private void OnThumbnailReady(ThumbnailFrame frame)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if ((!_isHoveringSeekBar && !_isScrubbingTimeline) ||
+                !string.Equals(frame.MediaPath, _currentMediaPath, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+            if (Math.Abs(frame.BucketSeconds - _activePreviewBucket) <= 4)
+            {
+                RenderThumbnailToImage(frame);
+            }
+        });
+    }
+
+    private void RenderThumbnailToImage(ThumbnailFrame frame)
+    {
+        try
+        {
+            if (_seekPreviewBitmap == null ||
+                _seekPreviewBitmap.PixelWidth != frame.Width ||
+                _seekPreviewBitmap.PixelHeight != frame.Height)
+            {
+                _seekPreviewBitmap = new WriteableBitmap(frame.Width, frame.Height);
+                SeekPreviewImage.Source = _seekPreviewBitmap;
+            }
+
+            using var stream = _seekPreviewBitmap.PixelBuffer.AsStream();
+            stream.Position = 0;
+            stream.Write(frame.BgraPixels, 0, frame.BgraPixels.Length);
+            _seekPreviewBitmap.Invalidate();
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error("RenderThumbnailToImage failed", ex);
+        }
+    }
+
+    // =========================================================================
+    // File, Sandbox Storage & Playlist Loading (§6.2 FutureAccessList / MRU)
+    // =========================================================================
     private void OpenPaths(IEnumerable<string> paths, bool appendOnly = false)
     {
         var mediaList = new List<string>();
@@ -539,7 +1371,7 @@ public sealed partial class MainWindow : Window
             {
                 _engine.AddExternalSubtitle(sub);
             }
-            ShowOsd("\uED1E", $"Loaded subtitle: {Path.GetFileName(subList[0])}");
+            ShowOsd("\uED1E", $"已加载字幕: {Path.GetFileName(subList[0])}");
         }
 
         if (mediaList.Count == 0)
@@ -557,7 +1389,6 @@ public sealed partial class MainWindow : Window
         int playTargetIndex;
         if (!appendOnly && mediaList.Count == 1 && File.Exists(mediaList[0]) && _settingsStore.Current.AutoFolderPlaylist)
         {
-            // Start playback IMMEDIATELY with zero disk-scan stutter, then populate sibling folder playlist off-thread
             var singleFile = mediaList[0];
             _playlist.Add(new PlaylistEntry
             {
@@ -622,15 +1453,25 @@ public sealed partial class MainWindow : Window
         }
         else
         {
-            ShowOsd("\uE90B", $"Added {mediaList.Count} item(s) to playlist");
+            ShowOsd("\uE90B", $"已加入队列 ({mediaList.Count} 项)");
         }
     }
 
     private void UpdatePlaylistSummary()
     {
         PlaylistSummaryText.Text = _playlist.Count > 1 && _currentPlaylistIndex >= 0
-            ? $"PLAYLIST · {_currentPlaylistIndex + 1} / {_playlist.Count}"
-            : $"PLAYLIST · {_playlist.Count} ITEM(S)";
+            ? $"播放队列 · {_currentPlaylistIndex + 1} / {_playlist.Count}"
+            : $"播放队列 · {_playlist.Count} 项";
+
+        if (_currentPlaylistIndex >= 0 && _currentPlaylistIndex + 1 < _playlist.Count)
+        {
+            UpNextTitleText.Text = _playlist[_currentPlaylistIndex + 1].DisplayName;
+            UpNextCard.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            UpNextCard.Visibility = Visibility.Collapsed;
+        }
     }
 
     private void PlayPlaylistIndex(int index)
@@ -655,101 +1496,237 @@ public sealed partial class MainWindow : Window
         SeekPreviewCard.Visibility = Visibility.Collapsed;
         _lastDisplayedPosSec = -1;
         _lastDisplayedDurSec = -1;
+        _chapters = Array.Empty<ChapterItem>();
+        _activeChapterIndex = -1;
+        ChapterPill.Visibility = Visibility.Collapsed;
 
         TitleText.Text = entry.DisplayName;
-        WelcomeOverlay.Visibility = Visibility.Collapsed;
+        ToolTipService.SetToolTip(TitleText, entry.DisplayName);
+        SetWelcomeVisible(false);
         UpdatePlaylistSummary();
         CrashDiagnostics.RecordBreadcrumb("UI", "INFO", $"PlayPlaylistIndex({index}): {entry.DisplayName}");
         _engine.LoadFile(entry.PathOrUrl);
-        ShowChrome();
+        if (!_isForcedHidden)
+        {
+            ShowChrome();
+        }
     }
 
-    // --- Drag & Drop ---
+    // --- L11: Drag & Drop Overlay (§3.2 L11 & §6.2) ---
     private void RootGrid_DragOver(object sender, DragEventArgs e)
     {
         if (e.DataView.Contains(StandardDataFormats.StorageItems))
         {
             e.AcceptedOperation = DataPackageOperation.Copy;
-            e.DragUIOverride.Caption = "Play with FluentMPV";
+            e.DragUIOverride.Caption = "在 FluentMPV 中播放";
             e.DragUIOverride.IsCaptionVisible = true;
+            DragDropOverlay.Visibility = Visibility.Visible;
         }
+    }
+
+    private void RootGrid_DragLeave(object sender, DragEventArgs e)
+    {
+        DragDropOverlay.Visibility = Visibility.Collapsed;
     }
 
     private async void RootGrid_Drop(object sender, DragEventArgs e)
     {
+        DragDropOverlay.Visibility = Visibility.Collapsed;
         if (!e.DataView.Contains(StandardDataFormats.StorageItems))
         {
             return;
         }
 
         var items = await e.DataView.GetStorageItemsAsync();
-        var paths = items.OfType<StorageFile>().Select(f => f.Path).ToList();
+        var paths = new List<string>();
+        foreach (var file in items.OfType<StorageFile>())
+        {
+            StoreSandboxAccess.RememberStorageItem(file);
+            if (!string.IsNullOrWhiteSpace(file.Path))
+            {
+                paths.Add(file.Path);
+            }
+        }
+
         if (paths.Count > 0)
         {
             OpenPaths(paths);
         }
     }
 
-    // --- Chrome Auto-Hide & OSD ---
+    // =========================================================================
+    // §4.4 Chrome Auto-Hide State Machine & §4.7 Center Transient HUD
+    // =========================================================================
+    private bool IsAutoHideLocked() =>
+        !_engine.HasMedia ||
+        _engine.IsPaused ||
+        _engine.IsAudioOnly ||
+        _isScrubbingTimeline ||
+        _activePopover != null ||
+        _isDrawerOpen ||
+        _settingsStore.Current.PinControls ||
+        SettingsOverlay.Visibility == Visibility.Visible ||
+        AboutOverlay.Visibility == Visibility.Visible ||
+        LicensesOverlay.Visibility == Visibility.Visible ||
+        NetworkLibraryOverlay.Visibility == Visibility.Visible;
+
+    private void SyncOverlayLockWithController()
+    {
+        bool anyOpen = _activePopover != null ||
+                       _isDrawerOpen ||
+                       _settingsStore.Current.PinControls ||
+                       SettingsOverlay.Visibility == Visibility.Visible ||
+                       AboutOverlay.Visibility == Visibility.Visible ||
+                       LicensesOverlay.Visibility == Visibility.Visible ||
+                       NetworkLibraryOverlay.Visibility == Visibility.Visible;
+        _oscController.SetDrawerOpen(anyOpen, _engine.HasMedia, _engine.IsPaused);
+    }
+
     private void ShowChrome(bool keepVisible = false)
     {
-        bool shouldAutoHide = _oscController.Show(_engine.HasMedia, _engine.IsPaused, keepVisible);
+        if (_isForcedHidden)
+        {
+            return;
+        }
+
+        SyncOverlayLockWithController();
+        bool locked = keepVisible || IsAutoHideLocked();
+        bool shouldAutoHide = _oscController.Show(_engine.HasMedia, _engine.IsPaused, locked);
         _cursorWakeTimer.Stop();
         SystemIntegration.SetCursorHidden(false);
 
-        TopChrome.Opacity = 1;
-        if (_engine.HasMedia)
+        if (_isPipMode)
         {
-            FloatingOsc.Opacity = 1;
-            FloatingOsc.IsHitTestVisible = true;
-        }
-
-        if (shouldAutoHide)
-        {
-            _autoHideTimer.Stop();
-            _autoHideTimer.Start();
+            TopChrome.Visibility = Visibility.Collapsed;
+            BottomChromeContainer.Visibility = Visibility.Collapsed;
+            BottomChromeContainer.IsHitTestVisible = false;
+            PipOverlay.Visibility = Visibility.Visible;
+            PipOverlay.Opacity = 1;
         }
         else
         {
-            _autoHideTimer.Stop();
+            PipOverlay.Visibility = Visibility.Collapsed;
+            TopChrome.Visibility = Visibility.Visible;
+            TopChrome.IsHitTestVisible = true;
+            AnimateElementOpacityAndOffset(TopChrome, 1.0f, new Vector3(0, -10f, 0), Vector3.Zero, 350);
+
+            if (_engine.HasMedia)
+            {
+                BottomChromeContainer.Visibility = Visibility.Visible;
+                BottomChromeContainer.IsHitTestVisible = true;
+                AnimateElementOpacityAndOffset(BottomChromeContainer, 1.0f, new Vector3(0, 14f, 0), Vector3.Zero, 350);
+            }
+            else
+            {
+                BottomChromeContainer.IsHitTestVisible = false;
+                AnimateElementOpacityAndOffset(BottomChromeContainer, 0.0f, Vector3.Zero, new Vector3(0, 14f, 0), 220);
+            }
+        }
+
+        AnimateSubtitleLift(chromeVisible: _engine.HasMedia && !_isPipMode);
+
+        _autoHideTimer.Stop();
+        if (shouldAutoHide && !locked)
+        {
+            _autoHideTimer.Interval = WindowIdleTimeout;
+            _autoHideTimer.Start();
         }
     }
 
-    private void ResetAutoHideTimer()
+    private void ResetAutoHideTimer(TimeSpan? customTimeout = null)
     {
-        if (!_oscController.CanAutoHide(_engine.HasMedia, _engine.IsPaused))
+        if (_isForcedHidden)
+        {
+            _autoHideTimer.Stop();
+            return;
+        }
+
+        SyncOverlayLockWithController();
+        if (IsAutoHideLocked() || !_oscController.CanAutoHide(_engine.HasMedia, _engine.IsPaused))
         {
             _autoHideTimer.Stop();
             return;
         }
 
         _autoHideTimer.Stop();
+        _autoHideTimer.Interval = customTimeout ?? WindowIdleTimeout;
         _autoHideTimer.Start();
     }
 
     private void HideChromeIfIdle()
     {
-        if (!_oscController.TryHideOnIdle(_engine.HasMedia, _engine.IsPaused))
+        if (_isForcedHidden)
         {
             return;
         }
 
-        TopChrome.Opacity = 0;
-        FloatingOsc.Opacity = 0;
-        FloatingOsc.IsHitTestVisible = false;
-        SystemIntegration.SetCursorHidden(true);
-
-        // Seed current cursor coordinates and start lightweight wake poll
-        if (SystemIntegration.TryGetCursorPosition(_hwnd, out int cx, out int cy, out bool inside))
+        SyncOverlayLockWithController();
+        if (IsAutoHideLocked() || !_oscController.TryHideOnIdle(_engine.HasMedia, _engine.IsPaused))
         {
+            return;
+        }
+
+        HideChromeVisuals(hideCursor: !_isPipMode);
+    }
+
+    private void HideChromeVisuals(bool hideCursor)
+    {
+        if (_isPipMode)
+        {
+            PipOverlay.Opacity = 0;
+            SystemIntegration.SetCursorHidden(false);
+            return;
+        }
+
+        TopChrome.IsHitTestVisible = false;
+        BottomChromeContainer.IsHitTestVisible = false;
+        SeekPreviewCard.Visibility = Visibility.Collapsed;
+
+        AnimateElementOpacityAndOffset(TopChrome, 0.0f, Vector3.Zero, new Vector3(0, -10f, 0), 350);
+        AnimateElementOpacityAndOffset(BottomChromeContainer, 0.0f, Vector3.Zero, new Vector3(0, 14f, 0), 350);
+        AnimateSubtitleLift(chromeVisible: false);
+
+        if (hideCursor && SystemIntegration.TryGetCursorPosition(_hwnd, out int cx, out int cy, out bool inside))
+        {
+            SystemIntegration.SetCursorHidden(inside);
             _oscController.OnCursorPositionSample(cx, cy, inside, _engine.HasMedia, _engine.IsPaused);
         }
-        _cursorWakeTimer.Start();
+        else
+        {
+            SystemIntegration.SetCursorHidden(false);
+        }
+
+        if (!_isForcedHidden)
+        {
+            _cursorWakeTimer.Start();
+        }
+    }
+
+    private void ToggleForcedHiddenMode()
+    {
+        _isForcedHidden = !_isForcedHidden;
+        if (_isForcedHidden)
+        {
+            CloseActivePopover();
+            if (_isDrawerOpen)
+            {
+                CloseSideDrawer();
+            }
+            _autoHideTimer.Stop();
+            _cursorWakeTimer.Stop();
+            HideChromeVisuals(hideCursor: true);
+            ShowOsd("\uED1A", "纯净观影态 · 按 H 恢复");
+        }
+        else
+        {
+            ShowChrome();
+            ShowOsd("\uE7B3", "控制栏已恢复");
+        }
     }
 
     private void PollCursorForOscWake()
     {
-        if (_oscController.IsChromeVisible || !_engine.HasMedia)
+        if (_isForcedHidden || _oscController.IsChromeVisible || !_engine.HasMedia)
         {
             _cursorWakeTimer.Stop();
             return;
@@ -768,14 +1745,47 @@ public sealed partial class MainWindow : Window
     {
         OsdIcon.Glyph = glyph;
         OsdText.Text = text;
-        OsdFeedbackPill.Opacity = 1;
+
+        var visual = ElementCompositionPreview.GetElementVisual(OsdFeedbackPill);
+        var compositor = visual.Compositor;
+        var easing = compositor.CreateCubicBezierEasingFunction(new Vector2(0.22f, 1.0f), new Vector2(0.36f, 1.0f));
+
+        var opacityAnim = compositor.CreateScalarKeyFrameAnimation();
+        opacityAnim.Duration = TimeSpan.FromMilliseconds(140);
+        opacityAnim.InsertKeyFrame(1.0f, 1.0f, easing);
+        visual.StartAnimation("Opacity", opacityAnim);
+
+        var transAnim = compositor.CreateVector3KeyFrameAnimation();
+        transAnim.Duration = TimeSpan.FromMilliseconds(160);
+        transAnim.InsertKeyFrame(0.0f, new Vector3(0, 6f, 0));
+        transAnim.InsertKeyFrame(1.0f, Vector3.Zero, easing);
+        visual.StartAnimation("Translation", transAnim);
+
         _osdTimer.Stop();
         _osdTimer.Start();
     }
 
-    // --- Pointer & Keyboard Interaction ---
+    private void HideOsdAnimated()
+    {
+        var visual = ElementCompositionPreview.GetElementVisual(OsdFeedbackPill);
+        var compositor = visual.Compositor;
+        var opacityAnim = compositor.CreateScalarKeyFrameAnimation();
+        opacityAnim.Duration = TimeSpan.FromMilliseconds(220);
+        opacityAnim.InsertKeyFrame(1.0f, 0.0f);
+        visual.StartAnimation("Opacity", opacityAnim);
+    }
+
+    // =========================================================================
+    // Pointer & 11-Shortcut Matrix (§5)
+    // =========================================================================
     private void RootGrid_PointerMoved(object sender, PointerRoutedEventArgs e)
     {
+        if (_isForcedHidden)
+        {
+            SystemIntegration.SetCursorHidden(false);
+            return;
+        }
+
         if (SystemIntegration.TryGetCursorPosition(_hwnd, out int cx, out int cy, out bool inside))
         {
             if (!_oscController.IsChromeVisible)
@@ -797,15 +1807,16 @@ public sealed partial class MainWindow : Window
     private void RootGrid_PointerExited(object sender, PointerRoutedEventArgs e)
     {
         SystemIntegration.SetCursorHidden(false);
-        if (_oscController.CanAutoHide(_engine.HasMedia, _engine.IsPaused))
+        if (!_isForcedHidden)
         {
-            _autoHideTimer.Stop();
-            _autoHideTimer.Start();
+            // §4.4: 0.7s quick fade-out when pointer leaves the window without lock conditions
+            ResetAutoHideTimer(WindowLeaveTimeout);
         }
     }
 
     private void Osc_PointerEntered(object sender, PointerRoutedEventArgs e)
     {
+        if (_isForcedHidden) return;
         _oscController.SetPointerOverControls(true, _engine.HasMedia, _engine.IsPaused);
         ShowChrome(keepVisible: true);
     }
@@ -820,7 +1831,9 @@ public sealed partial class MainWindow : Window
 
     private void RootGrid_PointerWheelChanged(object sender, PointerRoutedEventArgs e)
     {
-        if (_oscController.IsDrawerOpen && _oscController.IsPointerOverControls)
+        if ((_isDrawerOpen || _activePopover != null || SettingsOverlay.Visibility == Visibility.Visible ||
+             LicensesOverlay.Visibility == Visibility.Visible || NetworkLibraryOverlay.Visibility == Visibility.Visible) &&
+            _oscController.IsPointerOverControls)
         {
             return;
         }
@@ -829,24 +1842,44 @@ public sealed partial class MainWindow : Window
         var step = delta > 0 ? 5 : -5;
         var nextVol = Math.Clamp(_engine.Volume + step, 0, 150);
         _engine.SetVolume(nextVol);
-        ShowOsd(nextVol <= 0 ? "\uE74F" : "\uE767", $"Volume {Math.Round(nextVol)}%");
+        ShowOsd(nextVol <= 0 ? "\uE74F" : "\uE767", $"音量 {Math.Round(nextVol)}%");
         e.Handled = true;
     }
 
+    /// <summary>
+    /// §3.2 L5 & §7: Clicking the video area ONLY closes an open Popover or Drawer if any is expanded;
+    /// otherwise toggles Play/Pause without interfering with double-click Fullscreen.
+    /// </summary>
     private void VideoSurface_Tapped(object sender, TappedRoutedEventArgs e)
     {
         RootGrid.Focus(FocusState.Programmatic);
-        ShowChrome();
-        if (SideDrawer.Visibility == Visibility.Visible)
+
+        if (_activePopover != null || _isDrawerOpen)
         {
-            SideDrawer.Visibility = Visibility.Collapsed;
-            _oscController.SetDrawerOpen(false, _engine.HasMedia, _engine.IsPaused);
+            CloseActivePopover();
+            if (_isDrawerOpen)
+            {
+                CloseSideDrawer();
+            }
             ResetAutoHideTimer();
+            return;
+        }
+
+        if (!_isForcedHidden)
+        {
+            ShowChrome();
+        }
+
+        if (_engine.HasMedia)
+        {
+            _singleTapTimer.Stop();
+            _singleTapTimer.Start();
         }
     }
 
     private void VideoSurface_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
+        _singleTapTimer.Stop();
         if (_engine.HasMedia)
         {
             ToggleFullscreen();
@@ -855,7 +1888,6 @@ public sealed partial class MainWindow : Window
 
     private void RootGrid_KeyDown(object sender, KeyRoutedEventArgs e)
     {
-        // Let text inputs inside Settings / NAS Library receive Space, F, I, P, S, etc. cleanly
         if ((e.OriginalSource is TextBox || e.OriginalSource is PasswordBox) && e.Key != VirtualKey.Escape)
         {
             return;
@@ -880,7 +1912,16 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        // Hidden Debug Mode secret shortcut: Ctrl + Shift + D
+        if (ctrl && e.Key == VirtualKey.S)
+        {
+            if (_engine.HasMedia)
+            {
+                TakeScreenshotAndNotify();
+            }
+            e.Handled = true;
+            return;
+        }
+
         if (ctrl && shift && e.Key == VirtualKey.D)
         {
             SetHiddenDebugMode(!CrashDiagnostics.IsDebugModeEnabled);
@@ -888,7 +1929,6 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        // Settings shortcut: Ctrl + ,
         if (ctrl && e.Key == (VirtualKey)188)
         {
             ToggleSettingsOverlay();
@@ -896,7 +1936,6 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        // NAS / Media Library Browser shortcut: Ctrl + L
         if (ctrl && e.Key == VirtualKey.L)
         {
             ToggleNetworkLibraryOverlay();
@@ -906,21 +1945,25 @@ public sealed partial class MainWindow : Window
 
         switch (e.Key)
         {
+            // 1. Space: Play / Pause + Center HUD + wake controls
             case VirtualKey.Space:
                 if (_engine.HasMedia)
                 {
                     _engine.TogglePause();
-                    ShowOsd(_engine.IsPaused ? "\uE768" : "\uE769", _engine.IsPaused ? "Play" : "Pause");
+                    ShowOsd(_engine.IsPaused ? "\uE768" : "\uE769", _engine.IsPaused ? "播放" : "已暂停");
+                    if (!_isForcedHidden) ShowChrome();
                     e.Handled = true;
                 }
                 break;
 
+            // 2. Left / Right: -5s / +5s (with Shift: -1s / +1s fine seek)
             case VirtualKey.Left:
                 if (_engine.HasMedia)
                 {
-                    var sec = shift ? -30 : -5;
+                    double sec = shift ? -1 : -5;
                     PerformRelativeSeek(sec);
-                    ShowOsd("\uED3C", $"{sec}s");
+                    ShowOsd("\uED3C", $"{sec:0} 秒");
+                    if (!_isForcedHidden) ShowChrome();
                     e.Handled = true;
                 }
                 break;
@@ -928,37 +1971,76 @@ public sealed partial class MainWindow : Window
             case VirtualKey.Right:
                 if (_engine.HasMedia)
                 {
-                    var sec = shift ? 30 : 5;
+                    double sec = shift ? 1 : 5;
                     PerformRelativeSeek(sec);
-                    ShowOsd("\uED3D", $"+{sec}s");
+                    ShowOsd("\uED3D", $"+{sec:0} 秒");
+                    if (!_isForcedHidden) ShowChrome();
                     e.Handled = true;
                 }
                 break;
 
+            // 3. Up / Down: Volume ±10%
             case VirtualKey.Up:
                 {
-                    var v = Math.Clamp(_engine.Volume + 5, 0, 150);
+                    var v = Math.Clamp(_engine.Volume + 10, 0, 150);
                     _engine.SetVolume(v);
-                    ShowOsd("\uE767", $"Volume {Math.Round(v)}%");
+                    ShowOsd("\uE767", $"音量 {Math.Round(v)}%");
                     e.Handled = true;
                 }
                 break;
 
             case VirtualKey.Down:
                 {
-                    var v = Math.Clamp(_engine.Volume - 5, 0, 150);
+                    var v = Math.Clamp(_engine.Volume - 10, 0, 150);
                     _engine.SetVolume(v);
-                    ShowOsd(v <= 0 ? "\uE74F" : "\uE767", $"Volume {Math.Round(v)}%");
+                    ShowOsd(v <= 0 ? "\uE74F" : "\uE767", $"音量 {Math.Round(v)}%");
                     e.Handled = true;
                 }
                 break;
 
+            // 4. M: Mute toggle
             case VirtualKey.M:
                 _engine.ToggleMute();
-                ShowOsd(!_engine.IsMuted ? "\uE74F" : "\uE767", !_engine.IsMuted ? "Muted" : "Unmuted");
+                ShowOsd(!_engine.IsMuted ? "\uE74F" : "\uE767", !_engine.IsMuted ? "已静音" : "取消静音");
                 e.Handled = true;
                 break;
 
+            // 5. [ / ]: Speed down / up
+            case (VirtualKey)219: // '['
+                StepPlaybackSpeed(-1);
+                e.Handled = true;
+                break;
+
+            case (VirtualKey)221: // ']'
+                StepPlaybackSpeed(1);
+                e.Handled = true;
+                break;
+
+            // 6. S: Cycle 4 subtitle modes (Dual -> zh -> en -> off)
+            case VirtualKey.S:
+                CycleSubtitleMode();
+                e.Handled = true;
+                break;
+
+            // 7. C: Toggle Aspect Ratio (16:9 <-> 2.39:1 Widescreen)
+            case VirtualKey.C:
+                SetWidescreen239Mode(!_isWidescreen239, notify: true);
+                e.Handled = true;
+                break;
+
+            // 8. I: Toggle Real-Time Media Telemetry HUD
+            case VirtualKey.I:
+                ToggleStatsForNerds();
+                e.Handled = true;
+                break;
+
+            // 9. H: Force hide / restore all control UI
+            case VirtualKey.H:
+                ToggleForcedHiddenMode();
+                e.Handled = true;
+                break;
+
+            // 10. F / Enter: Toggle Fullscreen
             case VirtualKey.F:
             case VirtualKey.Enter:
                 ToggleFullscreen();
@@ -970,13 +2052,21 @@ public sealed partial class MainWindow : Window
                 e.Handled = true;
                 break;
 
-            case VirtualKey.I:
-                ToggleStatsForNerds();
-                e.Handled = true;
-                break;
-
+            // 11. Esc: Tiered progressive exit
             case VirtualKey.Escape:
-                if (NetworkLibraryOverlay.Visibility == Visibility.Visible)
+                if (LicensesOverlay.Visibility == Visibility.Visible)
+                {
+                    CloseLicensesOverlay();
+                }
+                else if (AboutOverlay.Visibility == Visibility.Visible)
+                {
+                    CloseAboutOverlay();
+                }
+                else if (AddServerModal.Visibility == Visibility.Visible)
+                {
+                    AddServerModal.Visibility = Visibility.Collapsed;
+                }
+                else if (NetworkLibraryOverlay.Visibility == Visibility.Visible)
                 {
                     CloseNetworkLibraryOverlay();
                 }
@@ -984,11 +2074,22 @@ public sealed partial class MainWindow : Window
                 {
                     CloseSettingsOverlay();
                 }
-                else if (SideDrawer.Visibility == Visibility.Visible)
+                else if (_activePopover != null)
                 {
-                    SideDrawer.Visibility = Visibility.Collapsed;
-                    _oscController.SetDrawerOpen(false, _engine.HasMedia, _engine.IsPaused);
+                    CloseActivePopover();
                     ResetAutoHideTimer();
+                }
+                else if (_isDrawerOpen)
+                {
+                    CloseSideDrawer();
+                }
+                else if (_isStatsForNerdsVisible)
+                {
+                    ToggleStatsForNerds(forceVisible: false);
+                }
+                else if (_isForcedHidden)
+                {
+                    ToggleForcedHiddenMode();
                 }
                 else if (_isFullscreen)
                 {
@@ -1001,17 +2102,9 @@ public sealed partial class MainWindow : Window
                 e.Handled = true;
                 break;
 
-            case VirtualKey.S:
-                if (_engine.HasMedia)
-                {
-                    TakeScreenshotAndNotify();
-                    e.Handled = true;
-                }
-                break;
-
             case VirtualKey.Back:
                 _engine.SetSpeed(1.0);
-                ShowOsd("\uEC4A", "Speed 1.0x");
+                ShowOsd("\uEC4A", "倍速 1.0×");
                 e.Handled = true;
                 break;
 
@@ -1019,7 +2112,7 @@ public sealed partial class MainWindow : Window
                 if (_engine.HasMedia)
                 {
                     _engine.FrameBackStep();
-                    ShowOsd("\uE892", "Previous Frame");
+                    ShowOsd("\uE892", "上一帧");
                     e.Handled = true;
                 }
                 break;
@@ -1028,37 +2121,25 @@ public sealed partial class MainWindow : Window
                 if (_engine.HasMedia)
                 {
                     _engine.FrameStep();
-                    ShowOsd("\uE893", "Next Frame");
-                    e.Handled = true;
-                }
-                break;
-
-            case (VirtualKey)219: // '[' slower
-                {
-                    var sp = Math.Max(0.25, Math.Round(_engine.Speed - 0.25, 2));
-                    _engine.SetSpeed(sp);
-                    ShowOsd("\uEC4A", $"Speed {sp:0.##}x");
-                    e.Handled = true;
-                }
-                break;
-
-            case (VirtualKey)221: // ']' faster
-                {
-                    var sp = Math.Min(4.0, Math.Round(_engine.Speed + 0.25, 2));
-                    _engine.SetSpeed(sp);
-                    ShowOsd("\uEC4A", $"Speed {sp:0.##}x");
+                    ShowOsd("\uE893", "下一帧");
                     e.Handled = true;
                 }
                 break;
         }
     }
 
-    // --- Transport & Button Handlers ---
+    // =========================================================================
+    // Transport, Speed, Chapter & Window Presenter Controls
+    // =========================================================================
     private async void OpenFileButton_Click(object sender, RoutedEventArgs e)
     {
         var files = await PickMediaFilesAsync();
         if (files.Count > 0)
         {
+            foreach (var f in files)
+            {
+                StoreSandboxAccess.RememberStorageItem(f);
+            }
             OpenPaths(files.Select(f => f.Path));
         }
     }
@@ -1068,6 +2149,10 @@ public sealed partial class MainWindow : Window
         var files = await PickMediaFilesAsync();
         if (files.Count > 0)
         {
+            foreach (var f in files)
+            {
+                StoreSandboxAccess.RememberStorageItem(f);
+            }
             OpenPaths(files.Select(f => f.Path), appendOnly: true);
         }
     }
@@ -1093,16 +2178,16 @@ public sealed partial class MainWindow : Window
     {
         var input = new TextBox
         {
-            PlaceholderText = "https://... (Direct stream, HLS, or yt-dlp URL)",
+            PlaceholderText = "https://... (Direct stream, HLS, or WebDAV URL)",
             MinWidth = 380
         };
 
         var dialog = new ContentDialog
         {
-            Title = "Open Network Stream",
+            Title = "打开网络流媒体",
             Content = input,
-            PrimaryButtonText = "Play",
-            CloseButtonText = "Cancel",
+            PrimaryButtonText = "立即播放",
+            CloseButtonText = "取消",
             DefaultButton = ContentDialogButton.Primary,
             XamlRoot = RootGrid.XamlRoot
         };
@@ -1114,10 +2199,53 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void PlayPauseButton_Click(object sender, RoutedEventArgs e) => _engine.TogglePause();
-    private void SeekBackButton_Click(object sender, RoutedEventArgs e) { PerformRelativeSeek(-10); ShowOsd("\uED3C", "-10s"); }
-    private void SeekForwardButton_Click(object sender, RoutedEventArgs e) { PerformRelativeSeek(30); ShowOsd("\uED3D", "+30s"); }
-    private void MuteButton_Click(object sender, RoutedEventArgs e) => _engine.ToggleMute();
+    private void PlayPauseButton_PointerEntered(object sender, PointerRoutedEventArgs e) =>
+        PlayPauseButton.Scale = new Vector3(1.05f, 1.05f, 1.0f);
+
+    private void PlayPauseButton_PointerExited(object sender, PointerRoutedEventArgs e) =>
+        PlayPauseButton.Scale = new Vector3(1.0f, 1.0f, 1.0f);
+
+    private void PlayPauseButton_PointerPressed(object sender, PointerRoutedEventArgs e) =>
+        PlayPauseButton.Scale = new Vector3(0.95f, 0.95f, 1.0f);
+
+    private void PlayPauseButton_PointerReleased(object sender, PointerRoutedEventArgs e) =>
+        PlayPauseButton.Scale = new Vector3(1.05f, 1.05f, 1.0f);
+
+    private void PlayPauseButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_engine.HasMedia)
+        {
+            OpenFileButton_Click(sender, e);
+            return;
+        }
+        _engine.TogglePause();
+        ShowOsd(_engine.IsPaused ? "\uE768" : "\uE769", _engine.IsPaused ? "播放" : "已暂停");
+    }
+
+    private void SeekBackButton_Click(object sender, RoutedEventArgs e)
+    {
+        PerformRelativeSeek(-5);
+        ShowOsd("\uED3C", "-5 秒");
+    }
+
+    private void SeekForwardButton_Click(object sender, RoutedEventArgs e)
+    {
+        PerformRelativeSeek(5);
+        ShowOsd("\uED3D", "+5 秒");
+    }
+
+    private void MuteButton_Click(object sender, RoutedEventArgs e)
+    {
+        _engine.ToggleMute();
+        ShowOsd(!_engine.IsMuted ? "\uE74F" : "\uE767", !_engine.IsMuted ? "已静音" : "取消静音");
+    }
+
+    private void ToggleRemainingTime_Click(object sender, RoutedEventArgs e)
+    {
+        _settingsStore.Current.ShowRemainingTime = !_settingsStore.Current.ShowRemainingTime;
+        _settingsStore.Save();
+        UpdateTimeReadout(_engine.Position, _engine.Duration);
+    }
 
     private void PerformRelativeSeek(double deltaSeconds)
     {
@@ -1125,24 +2253,57 @@ public sealed partial class MainWindow : Window
         var target = _seekController.RegisterRelativeSeek(_engine.Position, deltaSeconds, _engine.Duration, DateTimeOffset.UtcNow);
         if (_engine.Duration > 0)
         {
-            _isUpdatingSeekSlider = true;
-            SeekSlider.Maximum = _engine.Duration;
-            SeekSlider.Value = target;
-            _isUpdatingSeekSlider = false;
-            CurrentTimeText.Text = FormatTime(target);
+            UpdateTimelineVisualProgress(target, _engine.Duration);
+            UpdateTimeReadout(target, _engine.Duration);
         }
-        _engine.SeekAbsolute(target, exact: false);
+        _engine.SeekAbsolute(target, exact: Math.Abs(deltaSeconds) <= 2.0);
     }
 
-    private void PrevItemButton_Click(object sender, RoutedEventArgs e)
+    private void PrevChapterOrTrack_Click(object sender, RoutedEventArgs e)
     {
+        if (_chapters.Count > 1 && _engine.HasMedia)
+        {
+            var cur = LumenMediaSpecs.FindChapterAt(_chapters, _engine.Position);
+            if (cur != null)
+            {
+                int targetIdx = (_engine.Position - cur.StartSeconds > 3.0)
+                    ? cur.Index
+                    : Math.Max(0, cur.Index - 1);
+                var targetChapter = _chapters[targetIdx];
+                _engine.SeekAbsolute(targetChapter.StartSeconds, exact: true);
+                ShowOsd("\uE892", targetChapter.Title);
+                return;
+            }
+        }
+
         if (_currentPlaylistIndex > 0)
         {
             PlayPlaylistIndex(_currentPlaylistIndex - 1);
         }
     }
 
-    private void NextItemButton_Click(object sender, RoutedEventArgs e)
+    private void NextChapterOrTrack_Click(object sender, RoutedEventArgs e)
+    {
+        if (_chapters.Count > 1 && _engine.HasMedia)
+        {
+            var cur = LumenMediaSpecs.FindChapterAt(_chapters, _engine.Position);
+            int nextIdx = cur == null ? 0 : cur.Index + 1;
+            if (nextIdx < _chapters.Count)
+            {
+                var targetChapter = _chapters[nextIdx];
+                _engine.SeekAbsolute(targetChapter.StartSeconds, exact: true);
+                ShowOsd("\uE893", targetChapter.Title);
+                return;
+            }
+        }
+
+        if (_currentPlaylistIndex >= 0 && _currentPlaylistIndex + 1 < _playlist.Count)
+        {
+            PlayPlaylistIndex(_currentPlaylistIndex + 1);
+        }
+    }
+
+    private void UpNextCard_Tapped(object sender, TappedRoutedEventArgs e)
     {
         if (_currentPlaylistIndex >= 0 && _currentPlaylistIndex + 1 < _playlist.Count)
         {
@@ -1150,56 +2311,82 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void SeekSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
-    {
-        if (_isUpdatingSeekSlider || !_engine.HasMedia)
-        {
-            return;
-        }
-
-        if (_seekController.IsDragging)
-        {
-            CurrentTimeText.Text = FormatTime(e.NewValue);
-        }
-        else if (_seekController.ShouldTriggerTrackClickSeek(e.NewValue, _engine.Position, DateTimeOffset.UtcNow))
-        {
-            // Direct click on timeline track
-            var target = _seekController.RegisterAbsoluteSeek(e.NewValue, _engine.Duration, DateTimeOffset.UtcNow);
-            CurrentTimeText.Text = FormatTime(target);
-            _engine.SeekAbsolute(target, exact: true);
-        }
-    }
-
-    private void SeekSlider_PointerCaptureLost(object sender, PointerRoutedEventArgs e) => FinishSeekDrag();
-
-    private void FinishSeekDrag()
-    {
-        var target = _seekController.EndDrag(SeekSlider.Value, _engine.Duration, DateTimeOffset.UtcNow);
-        if (target.HasValue)
-        {
-            CurrentTimeText.Text = FormatTime(target.Value);
-            _engine.SeekAbsolute(target.Value, exact: true);
-        }
-    }
-
     private void VolumeSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
     {
-        if (_isUpdatingVolumeSlider) return;
+        if (!_isConstructed || _isUpdatingVolumeSlider) return;
         _engine.SetVolume(e.NewValue);
         _settingsStore.Current.DefaultVolume = e.NewValue;
         _settingsStore.Save();
     }
 
+    private void QuickCycleSpeed_Click(object sender, RoutedEventArgs e)
+    {
+        int idx = 0;
+        double minDiff = double.MaxValue;
+        for (int i = 0; i < QuickSpeedSteps.Length; i++)
+        {
+            double d = Math.Abs(QuickSpeedSteps[i] - _engine.Speed);
+            if (d < minDiff)
+            {
+                minDiff = d;
+                idx = i;
+            }
+        }
+        double next = QuickSpeedSteps[(idx + 1) % QuickSpeedSteps.Length];
+        _engine.SetSpeed(next);
+        ShowOsd("\uEC4A", $"倍速 {next:0.##}×");
+    }
+
+    private void StepPlaybackSpeed(int direction)
+    {
+        int idx = 2; // default 1.0x
+        double minDiff = double.MaxValue;
+        for (int i = 0; i < FineSpeedSteps.Length; i++)
+        {
+            double d = Math.Abs(FineSpeedSteps[i] - _engine.Speed);
+            if (d < minDiff)
+            {
+                minDiff = d;
+                idx = i;
+            }
+        }
+        int nextIdx = Math.Clamp(idx + direction, 0, FineSpeedSteps.Length - 1);
+        double sp = FineSpeedSteps[nextIdx];
+        _engine.SetSpeed(sp);
+        ShowOsd("\uEC4A", $"倍速 {sp:0.##}×");
+    }
+
     private void SpeedMenu_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is MenuFlyoutItem item && double.TryParse(item.Tag?.ToString(), System.Globalization.CultureInfo.InvariantCulture, out var speed))
+        string? tag = (sender as FrameworkElement)?.Tag?.ToString();
+        if (!string.IsNullOrEmpty(tag) &&
+            double.TryParse(tag, NumberStyles.Float, CultureInfo.InvariantCulture, out var speed))
         {
             _engine.SetSpeed(speed);
-            ShowOsd("\uEC4A", $"Speed {speed:0.##}x");
+            ShowOsd("\uEC4A", $"倍速 {speed:0.##}×");
         }
     }
 
+    private void SyncSpeedPills(double speed)
+    {
+        UpdateOptionPillHighlight(PopSpeed05, Math.Abs(speed - 0.5) < 0.05);
+        UpdateOptionPillHighlight(PopSpeed10, Math.Abs(speed - 1.0) < 0.05);
+        UpdateOptionPillHighlight(PopSpeed125, Math.Abs(speed - 1.25) < 0.05);
+        UpdateOptionPillHighlight(PopSpeed15, Math.Abs(speed - 1.5) < 0.05);
+        UpdateOptionPillHighlight(PopSpeed20, Math.Abs(speed - 2.0) < 0.05);
+    }
+
+    // --- CompactOverlay PiP, Always-On-Top & Fullscreen (§4.2 & §4.3) ---
     private void PipButton_Click(object sender, RoutedEventArgs e) => TogglePipMode();
+
+    private void PipOverlay_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        if (_isPipMode)
+        {
+            TogglePipMode();
+            e.Handled = true;
+        }
+    }
 
     private void TogglePipMode()
     {
@@ -1210,6 +2397,9 @@ public sealed partial class MainWindow : Window
 
         try
         {
+            CloseActivePopover();
+            if (_isDrawerOpen) CloseSideDrawer();
+
             var currentlyPip = _appWindow.Presenter.Kind == AppWindowPresenterKind.CompactOverlay;
             if (_isFullscreen || _appWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen)
             {
@@ -1217,26 +2407,52 @@ public sealed partial class MainWindow : Window
                 FullscreenIcon.Glyph = "\uE740";
             }
 
+            double scale = RootGrid.XamlRoot?.RasterizationScale ?? SystemIntegration.GetDpiScale(_hwnd);
             _isPipMode = !currentlyPip;
             if (_isPipMode)
             {
                 _appWindow.SetPresenter(AppWindowPresenterKind.CompactOverlay);
-                _appWindow.Resize(new SizeInt32(520, 294));
+                _appWindow.Resize(new SizeInt32(
+                    (int)Math.Round(480 * scale),
+                    (int)Math.Round(270 * scale)));
                 PipIcon.Glyph = "\uE740";
-                ShowOsd("\uE8A7", "Picture-in-Picture On");
+                SystemIntegration.SetCursorHidden(false);
+                UpdateAmbientGlowState();
+                ShowChrome(keepVisible: false);
+                ShowOsd("\uE8A7", "已开启画中画");
             }
             else
             {
                 _appWindow.SetPresenter(AppWindowPresenterKind.Default);
-                _appWindow.Resize(new SizeInt32(1440, 860));
+                _appWindow.Resize(new SizeInt32(
+                    (int)Math.Round(1360 * scale),
+                    (int)Math.Round(820 * scale)));
                 PipIcon.Glyph = "\uE8A7";
-                ShowOsd("\uE8A7", "Picture-in-Picture Off");
+                PipOverlay.Visibility = Visibility.Collapsed;
+                UpdateWindowDragRectangles();
+                UpdateAmbientGlowState();
+                ShowChrome();
+                ShowOsd("\uE8A7", "已退出画中画");
             }
         }
         catch (Exception ex)
         {
             AppLogger.Error("TogglePipMode failed", ex);
         }
+    }
+
+    private void PipSeekHost_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_engine.HasMedia || _engine.Duration <= 0 || PipSeekHost.ActualWidth <= 4)
+        {
+            return;
+        }
+        var pt = e.GetCurrentPoint(PipSeekHost).Position;
+        double ratio = Math.Clamp(pt.X / PipSeekHost.ActualWidth, 0.0, 1.0);
+        double target = ratio * _engine.Duration;
+        PipSeekFill.Width = ratio * PipSeekHost.ActualWidth;
+        _engine.SeekAbsolute(target, exact: true);
+        e.Handled = true;
     }
 
     private void PinButton_Click(object sender, RoutedEventArgs e)
@@ -1247,13 +2463,32 @@ public sealed partial class MainWindow : Window
             {
                 _isAlwaysOnTop = !_isAlwaysOnTop;
                 overlapped.IsAlwaysOnTop = _isAlwaysOnTop;
-                PinIcon.Glyph = _isAlwaysOnTop ? "\uE840" : "\uE718";
-                ShowOsd("\uE718", _isAlwaysOnTop ? "Always on Top: On" : "Always on Top: Off");
+                UpdateAlwaysOnTopPillVisual();
+                ShowOsd("\uE718", _isAlwaysOnTop ? "窗口已置顶" : "已取消窗口置顶");
             }
         }
         catch (Exception ex)
         {
             AppLogger.Error("PinButton_Click failed", ex);
+        }
+    }
+
+    private void UpdateAlwaysOnTopPillVisual()
+    {
+        if (_isAlwaysOnTop)
+        {
+            AlwaysOnTopPillBtn.Background = new SolidColorBrush(Colors.White);
+            AlwaysOnTopPillBtn.Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 5, 6, 9));
+            AlwaysOnTopPillIcon.Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 5, 6, 9));
+            AlwaysOnTopPillText.Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 5, 6, 9));
+        }
+        else
+        {
+            AlwaysOnTopPillBtn.Background = Application.Current.Resources["OsdPillBrush"] as Brush;
+            var fg = new SolidColorBrush(Windows.UI.Color.FromArgb(228, 255, 255, 255));
+            AlwaysOnTopPillBtn.Foreground = fg;
+            AlwaysOnTopPillIcon.Foreground = fg;
+            AlwaysOnTopPillText.Foreground = fg;
         }
     }
 
@@ -1273,12 +2508,18 @@ public sealed partial class MainWindow : Window
             {
                 _isPipMode = false;
                 PipIcon.Glyph = "\uE8A7";
+                PipOverlay.Visibility = Visibility.Collapsed;
             }
 
             _isFullscreen = !currentlyFullscreen;
             CrashDiagnostics.RecordBreadcrumb("UI", "INFO", $"ToggleFullscreen -> {(_isFullscreen ? "FullScreen" : "Default")}");
             _appWindow.SetPresenter(_isFullscreen ? AppWindowPresenterKind.FullScreen : AppWindowPresenterKind.Default);
             FullscreenIcon.Glyph = _isFullscreen ? "\uE73F" : "\uE740";
+            TopUtilityPills.Margin = _isFullscreen ? new Thickness(0, 12, 18, 0) : new Thickness(0, 9, 146, 0);
+            if (!_isFullscreen)
+            {
+                UpdateWindowDragRectangles();
+            }
         }
         catch (Exception ex)
         {
@@ -1286,13 +2527,480 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    // --- Context Menu ---
+    // =========================================================================
+    // §4.5 & §4.6 Mutually Exclusive Popovers & Right 288px Slide-Over Drawer
+    // =========================================================================
+    private void SubPopoverBtn_Click(object sender, RoutedEventArgs e) => TogglePopover(SubPopover);
+    private void SettingsPopoverBtn_Click(object sender, RoutedEventArgs e) => TogglePopover(SettingsPopover);
+
+    private void TogglePopover(Border popover)
+    {
+        if (_activePopover == popover)
+        {
+            CloseActivePopover();
+            ResetAutoHideTimer();
+            return;
+        }
+
+        CloseActivePopover();
+        if (_isDrawerOpen)
+        {
+            CloseSideDrawer();
+        }
+
+        _activePopover = popover;
+        popover.Visibility = Visibility.Visible;
+        AnimateElementOpacityAndOffset(popover, 1.0f, new Vector3(0, 10f, 0), Vector3.Zero, 220, setFromOffset: true);
+        ShowChrome(keepVisible: true);
+    }
+
+    private void CloseActivePopover()
+    {
+        if (_activePopover == null)
+        {
+            return;
+        }
+        _activePopover.Visibility = Visibility.Collapsed;
+        _activePopover = null;
+        SyncOverlayLockWithController();
+    }
+
+    private static void UpdateOptionPillHighlight(Button btn, bool active)
+    {
+        if (active)
+        {
+            btn.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(52, 255, 255, 255));
+            btn.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(120, 255, 255, 255));
+            btn.Foreground = new SolidColorBrush(Colors.White);
+        }
+        else
+        {
+            btn.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(20, 255, 255, 255));
+            btn.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(28, 255, 255, 255));
+            btn.Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(220, 255, 255, 255));
+        }
+    }
+
+    // --- 4-Mode Subtitles & Popover Audio Tracks (§4.5 & §4.6.1) ---
+    private void SubModePill_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is string mode)
+        {
+            ApplySubtitleLanguageMode(mode, notify: true);
+        }
+    }
+
+    private void CycleSubtitleMode()
+    {
+        int cur = Array.IndexOf(SubtitleModeCycle, _activeSubtitleMode);
+        string next = SubtitleModeCycle[(cur + 1) % SubtitleModeCycle.Length];
+        ApplySubtitleLanguageMode(next, notify: true);
+    }
+
+    private void ApplySubtitleLanguageMode(string mode, bool notify)
+    {
+        _activeSubtitleMode = mode;
+        var modeEnum = mode switch
+        {
+            "zh" => SubtitleLanguageMode.Chinese,
+            "en" => SubtitleLanguageMode.English,
+            "off" => SubtitleLanguageMode.Off,
+            _ => SubtitleLanguageMode.Dual
+        };
+        var (primaryId, secondaryId, hudLabel) = LumenMediaSpecs.ResolveSubtitleModeTracks(_cachedSubTracks, modeEnum);
+        _engine.SetSubtitleTrack(primaryId);
+        _engine.SetSecondarySubtitleTrack(secondaryId);
+
+        UpdateOptionPillHighlight(SubModeDualBtn, mode == "dual");
+        UpdateOptionPillHighlight(SubModeZhBtn, mode == "zh");
+        UpdateOptionPillHighlight(SubModeEnBtn, mode == "en");
+        UpdateOptionPillHighlight(SubModeOffBtn, mode == "off");
+        UpdateSubtitleActiveIndicator(primaryId);
+
+        if (notify)
+        {
+            string fallbackLabel = mode switch
+            {
+                "dual" => "字幕：中英双语",
+                "zh" => "字幕：简体中文",
+                "en" => "字幕：English",
+                _ => "字幕：已关闭"
+            };
+            ShowOsd("\uED1E", _cachedSubTracks.Any(t => t.Id > 0) ? hudLabel : fallbackLabel);
+        }
+    }
+
+    private void UpdateSubtitleActiveIndicator(int? knownPrimarySid = null)
+    {
+        int activeSid = knownPrimarySid ?? (_cachedSubTracks.FirstOrDefault(t => t.IsSelected)?.Id ?? 0);
+        bool active = activeSid > 0 && _activeSubtitleMode != "off";
+        SubActiveDot.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void SubStyleQuick_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is string style)
+        {
+            ApplySubtitleAppearance(style, notify: true);
+        }
+    }
+
+    private void ApplySubtitleAppearance(string style, bool notify)
+    {
+        bool pill = string.Equals(style, "pill", StringComparison.OrdinalIgnoreCase);
+        _settingsStore.Current.SubtitleAppearance = pill ? "pill" : "clean";
+        _settingsStore.Save();
+        _engine.SetSubtitlePillBackdrop(pill);
+
+        UpdateOptionPillHighlight(SubStyleCleanBtn, !pill);
+        UpdateOptionPillHighlight(SubStylePillBtn, pill);
+
+        if (notify)
+        {
+            ShowOsd("\uED1E", pill ? "字幕外观：毛玻璃衬底" : "字幕外观：电影无框描边");
+        }
+    }
+
+    private void RebuildPopoverAudioTrackList()
+    {
+        PopoverAudioTrackList.Children.Clear();
+        if (_cachedAudioTracks.Count == 0)
+        {
+            PopoverAudioTrackList.Children.Add(new TextBlock
+            {
+                Text = "当前媒体无可选音轨",
+                FontSize = 11.5,
+                Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(140, 255, 255, 255))
+            });
+            return;
+        }
+
+        foreach (var track in _cachedAudioTracks.Take(5))
+        {
+            var grid = new Grid { ColumnSpacing = 8 };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var titleTb = new TextBlock
+            {
+                Text = track.DisplayName,
+                FontSize = 11.5,
+                Foreground = new SolidColorBrush(Colors.White),
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            Grid.SetColumn(titleTb, 0);
+            grid.Children.Add(titleTb);
+
+            if (track.IsSelected)
+            {
+                var check = new TextBlock
+                {
+                    Text = "✓",
+                    FontSize = 12,
+                    FontWeight = Microsoft.UI.Text.FontWeights.Bold,
+                    Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 52, 211, 153))
+                };
+                Grid.SetColumn(check, 1);
+                grid.Children.Add(check);
+            }
+
+            var btn = new Button
+            {
+                Style = Application.Current.Resources["LumenOptionPillStyle"] as Style,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Content = grid,
+                Tag = track
+            };
+            UpdateOptionPillHighlight(btn, track.IsSelected);
+            btn.Click += (s, _) =>
+            {
+                if (s is Button b && b.Tag is TrackItem t)
+                {
+                    _engine.SetAudioTrack(t.Id);
+                    ShowOsd("\uE767", $"音轨：{t.DisplayName}");
+                }
+            };
+            PopoverAudioTrackList.Children.Add(btn);
+        }
+    }
+
+    // --- Visual Presets, Aspect & Ambient Glow Popover (§4.1 & §4.6.2) ---
+    private void PinControlsButton_Click(object sender, RoutedEventArgs e)
+    {
+        bool pinned = !_settingsStore.Current.PinControls;
+        _settingsStore.Current.PinControls = pinned;
+        _settingsStore.Save();
+        SyncPinControlsPill();
+        if (pinned)
+        {
+            ShowChrome(keepVisible: true);
+            ShowOsd("\uE718", "控制栏已设为常驻");
+        }
+        else
+        {
+            ResetAutoHideTimer();
+            ShowOsd("\uE7B3", "控制栏智能隐藏已开启");
+        }
+    }
+
+    private void SyncPinControlsPill()
+    {
+        bool pinned = _settingsStore.Current.PinControls;
+        PinControlsPillBtn.Content = pinned ? "控制栏常驻" : "智能隐藏";
+        UpdateOptionPillHighlight(PinControlsPillBtn, pinned);
+    }
+
+    private void PopoverLumenFilter_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is string preset)
+        {
+            ApplyLumenColorPreset(preset, notify: true);
+        }
+    }
+
+    private void CtxLumenFilter_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuFlyoutItem mi && mi.Tag is string preset)
+        {
+            ApplyLumenColorPreset(preset, notify: true);
+        }
+    }
+
+    private void ApplyLumenColorPreset(string preset, bool notify)
+    {
+        _activeColorPreset = preset;
+        _engine.ApplyVisualPreset(preset);
+        _settingsStore.Current.VisualPreset = preset;
+        _settingsStore.Save();
+
+        UpdateOptionPillHighlight(PopFilterOriginal, preset == "original" || preset == "balanced");
+        UpdateOptionPillHighlight(PopFilterCinema, preset == "cinema" || preset == "cinema-hdr");
+        UpdateOptionPillHighlight(PopFilterVivid, preset == "vivid");
+        UpdateOptionPillHighlight(PopFilterNoir, preset == "noir");
+
+        _isUpdatingVideoControls = true;
+        try
+        {
+            PresetCombo.SelectedIndex = preset switch
+            {
+                "original" => 1,
+                "cinema" or "cinema-hdr" => 2,
+                "vivid" => 3,
+                "noir" => 4,
+                _ => 0
+            };
+        }
+        finally
+        {
+            _isUpdatingVideoControls = false;
+        }
+
+        if (notify)
+        {
+            string label = preset switch
+            {
+                "cinema" or "cinema-hdr" => "色彩预设：胶片暖调",
+                "vivid" => "色彩预设：鲜明增强",
+                "noir" => "色彩预设：黑白 Noir",
+                _ => "色彩预设：原色 HDR"
+            };
+            ShowOsd("\uE790", label);
+        }
+    }
+
+    private void PopoverLumenAspect_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is string tag)
+        {
+            SetWidescreen239Mode(tag == "2.39:1", notify: true);
+        }
+    }
+
+    private void CtxLumenAspect_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuFlyoutItem mi && mi.Tag is string tag)
+        {
+            SetWidescreen239Mode(tag == "2.39:1", notify: true);
+        }
+    }
+
+    // --- Right 288px Slide-Over Drawer (§2.2 320ms slide + §4.6.3 Chapters & Queue) ---
+    private void ChaptersDrawerButton_Click(object sender, RoutedEventArgs e) => ToggleDrawer(0);
+    private void TracksDrawerButton_Click(object sender, RoutedEventArgs e) => ToggleDrawer(1);
+    private void VideoDrawerButton_Click(object sender, RoutedEventArgs e) => ToggleDrawer(2);
+
+    private void TabPlaylistBtn_Click(object sender, RoutedEventArgs e) => SwitchDrawerTab(0);
+    private void TabTracksBtn_Click(object sender, RoutedEventArgs e) => SwitchDrawerTab(1);
+    private void TabVideoBtn_Click(object sender, RoutedEventArgs e) => SwitchDrawerTab(2);
+    private void CloseDrawerButton_Click(object sender, RoutedEventArgs e) => CloseSideDrawer();
+
+    private void ToggleDrawer(int tabIndex)
+    {
+        CloseActivePopover();
+
+        bool alreadyShowingTarget = _isDrawerOpen &&
+                                    ((tabIndex == 0 && PlaylistPanel.Visibility == Visibility.Visible) ||
+                                     (tabIndex == 1 && TracksPanel.Visibility == Visibility.Visible) ||
+                                     (tabIndex == 2 && VideoPanel.Visibility == Visibility.Visible));
+
+        if (alreadyShowingTarget)
+        {
+            CloseSideDrawer();
+            return;
+        }
+
+        _isDrawerOpen = true;
+        SideDrawer.Visibility = Visibility.Visible;
+        AnimateElementOpacityAndOffset(SideDrawer, 1.0f, new Vector3(310f, 0, 0), Vector3.Zero, 320, setFromOffset: true);
+        SwitchDrawerTab(tabIndex);
+        ShowChrome(keepVisible: true);
+    }
+
+    private void CloseSideDrawer()
+    {
+        if (!_isDrawerOpen)
+        {
+            SideDrawer.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        _isDrawerOpen = false;
+        SideDrawer.Visibility = Visibility.Collapsed;
+        SyncOverlayLockWithController();
+        ResetAutoHideTimer();
+    }
+
+    private void SwitchDrawerTab(int tabIndex)
+    {
+        PlaylistPanel.Visibility = tabIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
+        TracksPanel.Visibility = tabIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
+        VideoPanel.Visibility = tabIndex == 2 ? Visibility.Visible : Visibility.Collapsed;
+
+        var active = new SolidColorBrush(Windows.UI.Color.FromArgb(46, 255, 255, 255));
+        var idle = new SolidColorBrush(Colors.Transparent);
+        TabPlaylistBtn.Background = tabIndex == 0 ? active : idle;
+        TabTracksBtn.Background = tabIndex == 1 ? active : idle;
+        TabVideoBtn.Background = tabIndex == 2 ? active : idle;
+    }
+
+    private void RebuildDrawerChaptersList()
+    {
+        DrawerChaptersList.Children.Clear();
+        if (_chapters.Count == 0)
+        {
+            DrawerChaptersSection.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        DrawerChaptersSection.Visibility = Visibility.Visible;
+
+        Windows.UI.Color[][] gradients =
+        {
+            new[] { Windows.UI.Color.FromArgb(255, 37, 99, 235), Windows.UI.Color.FromArgb(255, 14, 165, 233) },
+            new[] { Windows.UI.Color.FromArgb(255, 217, 119, 6), Windows.UI.Color.FromArgb(255, 239, 68, 68) },
+            new[] { Windows.UI.Color.FromArgb(255, 13, 148, 136), Windows.UI.Color.FromArgb(255, 59, 130, 246) },
+            new[] { Windows.UI.Color.FromArgb(255, 147, 51, 234), Windows.UI.Color.FromArgb(255, 236, 72, 153) }
+        };
+
+        foreach (var ch in _chapters)
+        {
+            var pair = gradients[ch.Index % gradients.Length];
+            var thumb = new Border
+            {
+                Width = 52,
+                Height = 32,
+                CornerRadius = new CornerRadius(6),
+                Background = new LinearGradientBrush
+                {
+                    StartPoint = new Windows.Foundation.Point(0, 0),
+                    EndPoint = new Windows.Foundation.Point(1, 1),
+                    GradientStops =
+                    {
+                        new GradientStop { Color = pair[0], Offset = 0.0 },
+                        new GradientStop { Color = pair[1], Offset = 1.0 }
+                    }
+                },
+                Child = new TextBlock
+                {
+                    Text = $"{ch.Index + 1:00}",
+                    FontSize = 10,
+                    FontFamily = new FontFamily("Cascadia Mono, Consolas"),
+                    Foreground = new SolidColorBrush(Colors.White),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            };
+
+            var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
+            info.Children.Add(new TextBlock
+            {
+                Text = ch.Title,
+                FontSize = 12,
+                FontWeight = Microsoft.UI.Text.FontWeights.Medium,
+                Foreground = new SolidColorBrush(Colors.White),
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            info.Children.Add(new TextBlock
+            {
+                Text = FormatTime(ch.StartSeconds),
+                FontSize = 10.5,
+                FontFamily = new FontFamily("Cascadia Mono, Consolas"),
+                Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(155, 255, 255, 255))
+            });
+
+            var row = new Grid { ColumnSpacing = 10 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            Grid.SetColumn(thumb, 0);
+            Grid.SetColumn(info, 1);
+            row.Children.Add(thumb);
+            row.Children.Add(info);
+
+            var btn = new Button
+            {
+                Style = Application.Current.Resources["LumenOptionPillStyle"] as Style,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Padding = new Thickness(8, 6, 8, 6),
+                Content = row,
+                Tag = ch
+            };
+            btn.Click += (s, _) =>
+            {
+                if (s is Button b && b.Tag is ChapterItem item)
+                {
+                    _engine.SeekAbsolute(item.StartSeconds, exact: true);
+                    ShowOsd("\uE8FD", item.Title);
+                }
+            };
+            DrawerChaptersList.Children.Add(btn);
+        }
+
+        HighlightActiveDrawerChapter(_activeChapterIndex);
+    }
+
+    private void HighlightActiveDrawerChapter(int activeIdx)
+    {
+        for (int i = 0; i < DrawerChaptersList.Children.Count; i++)
+        {
+            if (DrawerChaptersList.Children[i] is Button btn)
+            {
+                UpdateOptionPillHighlight(btn, i == activeIdx);
+            }
+        }
+    }
+
+    // =========================================================================
+    // Context Menu, Telemetry HUD (Shortcut I) & Video Adjustments
+    // =========================================================================
     private void VideoContextMenu_Opening(object sender, object e)
     {
         _oscController.SetContextMenuOpen(true, _engine.HasMedia, _engine.IsPaused);
-        ShowChrome(keepVisible: true);
+        if (!_isForcedHidden)
+        {
+            ShowChrome(keepVisible: true);
+        }
 
-        CtxPlayPauseItem.Text = _engine.IsPaused ? "Play (Space)" : "Pause (Space)";
+        CtxPlayPauseItem.Text = _engine.IsPaused ? "播放 (Space)" : "暂停 (Space)";
         CtxPlayPauseItem.IsEnabled = _engine.HasMedia;
         CtxStatsForNerdsItem.IsChecked = _isStatsForNerdsVisible;
         CtxDecodeAutoItem.IsChecked = _engine.DecodeMode == HardwareDecodeMode.Auto;
@@ -1306,7 +3014,7 @@ public sealed partial class MainWindow : Window
         CtxAudioSubMenu.Items.Clear();
         if (_cachedAudioTracks.Count == 0)
         {
-            CtxAudioSubMenu.Items.Add(new MenuFlyoutItem { Text = "No audio tracks", IsEnabled = false });
+            CtxAudioSubMenu.Items.Add(new MenuFlyoutItem { Text = "无音轨", IsEnabled = false });
         }
         else
         {
@@ -1323,7 +3031,7 @@ public sealed partial class MainWindow : Window
                     if (s is ToggleMenuFlyoutItem mi && mi.Tag is TrackItem track)
                     {
                         _engine.SetAudioTrack(track.Id);
-                        ShowOsd("\uE767", $"Audio: {track.DisplayName}");
+                        ShowOsd("\uE767", $"音轨：{track.DisplayName}");
                     }
                 };
                 CtxAudioSubMenu.Items.Add(item);
@@ -1333,7 +3041,7 @@ public sealed partial class MainWindow : Window
         CtxSubtitlesSubMenu.Items.Clear();
         if (_cachedSubTracks.Count == 0)
         {
-            CtxSubtitlesSubMenu.Items.Add(new MenuFlyoutItem { Text = "No subtitles", IsEnabled = false });
+            CtxSubtitlesSubMenu.Items.Add(new MenuFlyoutItem { Text = "无字幕", IsEnabled = false });
         }
         else
         {
@@ -1350,7 +3058,8 @@ public sealed partial class MainWindow : Window
                     if (s is ToggleMenuFlyoutItem mi && mi.Tag is TrackItem track)
                     {
                         _engine.SetSubtitleTrack(track.Id);
-                        ShowOsd("\uED1E", track.Id == 0 ? "Subtitles Off" : $"Subtitle: {track.DisplayName}");
+                        UpdateSubtitleActiveIndicator();
+                        ShowOsd("\uED1E", track.Id == 0 ? "字幕已关闭" : $"字幕：{track.DisplayName}");
                     }
                 };
                 CtxSubtitlesSubMenu.Items.Add(item);
@@ -1366,22 +3075,6 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void CtxPreset_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is MenuFlyoutItem mi && int.TryParse(mi.Tag?.ToString(), out int idx))
-        {
-            ApplyVisualPresetByIndex(idx);
-        }
-    }
-
-    private void CtxAspect_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is MenuFlyoutItem mi && int.TryParse(mi.Tag?.ToString(), out int idx))
-        {
-            ApplyAspectByIndex(idx);
-        }
-    }
-
     private void CtxDecodeMode_Click(object sender, RoutedEventArgs e)
     {
         if (sender is ToggleMenuFlyoutItem item && item.Tag is string tag)
@@ -1392,7 +3085,7 @@ public sealed partial class MainWindow : Window
 
     private void DecodeModeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_isUpdatingVideoControls || !_engine.IsInitialized) return;
+        if (!_isConstructed || _isUpdatingVideoControls || !_engine.IsInitialized) return;
         if (DecodeModeCombo.SelectedItem is ComboBoxItem item && item.Tag is string tag)
         {
             ApplyDecodeMode(PlaybackStatsSnapshot.ParseDecodeModeTag(tag));
@@ -1421,9 +3114,9 @@ public sealed partial class MainWindow : Window
 
         var label = mode switch
         {
-            HardwareDecodeMode.ForceHardware => "Decoder: Force GPU Hardware",
-            HardwareDecodeMode.ForceSoftware => "Decoder: Force CPU Software",
-            _ => "Decoder: Auto (GPU + Fallback)"
+            HardwareDecodeMode.ForceHardware => "解码器：强制 GPU 硬解",
+            HardwareDecodeMode.ForceSoftware => "解码器：强制 CPU 软解",
+            _ => "解码器：自动 (GPU 优先)"
         };
         ShowOsd("\uE950", label);
         if (_isStatsForNerdsVisible)
@@ -1445,126 +3138,18 @@ public sealed partial class MainWindow : Window
             _lastCpuSampleUtc = DateTimeOffset.MinValue;
             RefreshStatsForNerds();
             _statsTimer.Start();
-            ShowOsd("\uE9D9", "Stats for Nerds: On");
+            ShowOsd("\uE9D9", "播放信息：已开启");
         }
         else
         {
             _statsTimer.Stop();
-            ShowOsd("\uE9D9", "Stats for Nerds: Off");
-        }
-    }
-
-    private void RefreshStatsForNerds()
-    {
-        if (!_isStatsForNerdsVisible)
-        {
-            _statsTimer.Stop();
-            return;
-        }
-
-        double cpuPct = 0;
-        double ramMB = 0;
-        try
-        {
-            using var proc = System.Diagnostics.Process.GetCurrentProcess();
-            ramMB = proc.WorkingSet64 / (1024.0 * 1024.0);
-            var nowUtc = DateTimeOffset.UtcNow;
-            var curCpu = proc.TotalProcessorTime;
-            if (_lastCpuSampleUtc != DateTimeOffset.MinValue)
-            {
-                var wallMs = (nowUtc - _lastCpuSampleUtc).TotalMilliseconds;
-                if (wallMs > 50)
-                {
-                    var cpuMs = (curCpu - _lastCpuTime).TotalMilliseconds;
-                    cpuPct = Math.Clamp(cpuMs / (wallMs * Environment.ProcessorCount) * 100.0, 0, 100);
-                }
-            }
-            _lastCpuSampleUtc = nowUtc;
-            _lastCpuTime = curCpu;
-        }
-        catch
-        {
-            // Ignore transient process query failures
-        }
-
-        var stats = _engine.GetStatsSnapshot(cpuPct, ramMB);
-        NerdDecoderText.Text = stats.DecoderDisplayText;
-        NerdDecoderText.Foreground = new SolidColorBrush(
-            stats.IsHardwareDecoding
-                ? Windows.UI.Color.FromArgb(255, 74, 222, 128)   // Emerald green for active GPU HW decode
-                : Windows.UI.Color.FromArgb(255, 251, 191, 36)); // Warm amber for CPU SW decode
-        NerdResFpsText.Text = stats.ResolutionAndFpsText;
-        NerdVideoCodecText.Text = stats.VideoCodecLine;
-        NerdAudioCodecText.Text = stats.AudioCodecLine;
-        NerdColorText.Text = stats.ColorFormatLine;
-        NerdDropSyncText.Text = stats.DroppedAndSyncLine;
-        NerdCacheText.Text = stats.CacheLine;
-        NerdPerfText.Text = stats.SystemPerfLine;
-
-        if (_engine.VideoWidth > 0 && _engine.VideoHeight > 0)
-        {
-            EngineInfoText.Text = $"libmpv · {_engine.VideoWidth}×{_engine.VideoHeight} · {stats.DecoderDisplayText}";
-        }
-    }
-
-    // --- Side Drawer ---
-    private void TracksDrawerButton_Click(object sender, RoutedEventArgs e) => ToggleDrawer(0);
-    private void PlaylistDrawerButton_Click(object sender, RoutedEventArgs e) => ToggleDrawer(2);
-    private void TabTracksBtn_Click(object sender, RoutedEventArgs e) => SwitchDrawerTab(0);
-    private void TabVideoBtn_Click(object sender, RoutedEventArgs e) => SwitchDrawerTab(1);
-    private void TabPlaylistBtn_Click(object sender, RoutedEventArgs e) => SwitchDrawerTab(2);
-    private void CloseDrawerButton_Click(object sender, RoutedEventArgs e)
-    {
-        SideDrawer.Visibility = Visibility.Collapsed;
-        _oscController.SetDrawerOpen(false, _engine.HasMedia, _engine.IsPaused);
-        ResetAutoHideTimer();
-    }
-
-    private void ToggleDrawer(int tabIndex)
-    {
-        bool alreadyShowingTarget = SideDrawer.Visibility == Visibility.Visible &&
-                                    ((tabIndex == 0 && TracksPanel.Visibility == Visibility.Visible) ||
-                                     (tabIndex == 1 && VideoPanel.Visibility == Visibility.Visible) ||
-                                     (tabIndex == 2 && PlaylistPanel.Visibility == Visibility.Visible));
-
-        if (alreadyShowingTarget)
-        {
-            SideDrawer.Visibility = Visibility.Collapsed;
-            _oscController.SetDrawerOpen(false, _engine.HasMedia, _engine.IsPaused);
-            ResetAutoHideTimer();
-            return;
-        }
-
-        SideDrawer.Visibility = Visibility.Visible;
-        _oscController.SetDrawerOpen(true, _engine.HasMedia, _engine.IsPaused);
-        SwitchDrawerTab(tabIndex);
-        ShowChrome(keepVisible: true);
-    }
-
-    private void SwitchDrawerTab(int tabIndex)
-    {
-        TracksPanel.Visibility = tabIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
-        VideoPanel.Visibility = tabIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
-        PlaylistPanel.Visibility = tabIndex == 2 ? Visibility.Visible : Visibility.Collapsed;
-
-        var active = new SolidColorBrush(Windows.UI.Color.FromArgb(42, 255, 255, 255));
-        var idle = new SolidColorBrush(Colors.Transparent);
-        TabTracksBtn.Background = tabIndex == 0 ? active : idle;
-        TabVideoBtn.Background = tabIndex == 1 ? active : idle;
-        TabPlaylistBtn.Background = tabIndex == 2 ? active : idle;
-    }
-
-    private void RecentHistoryList_ItemClick(object sender, ItemClickEventArgs e)
-    {
-        if (e.ClickedItem is WatchHistoryEntry entry)
-        {
-            OpenPaths(new[] { entry.Path });
+            ShowOsd("\uE9D9", "播放信息：已关闭");
         }
     }
 
     private void PresetCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_isUpdatingVideoControls || !_engine.IsInitialized) return;
+        if (!_isConstructed || _isUpdatingVideoControls || !_engine.IsInitialized) return;
         ApplyVisualPresetByIndex(PresetCombo.SelectedIndex);
     }
 
@@ -1576,9 +3161,7 @@ public sealed partial class MainWindow : Window
         try
         {
             CrashDiagnostics.RecordBreadcrumb("UI", "INFO", $"ApplyVisualPreset({tag})");
-            _engine.ApplyVisualPreset(tag);
-            _settingsStore.Current.VisualPreset = tag;
-            _settingsStore.Save();
+            ApplyLumenColorPreset(tag, notify: false);
 
             _isUpdatingVideoControls = true;
             try
@@ -1587,17 +3170,17 @@ public sealed partial class MainWindow : Window
                 {
                     PresetCombo.SelectedIndex = idx;
                 }
-                BrightnessSlider.Value = 0;
-                ContrastSlider.Value = tag == "vivid" ? 6 : 0;
-                SaturationSlider.Value = tag == "vivid" ? 14 : tag == "anime-crisp" ? 5 : 0;
-                GammaSlider.Value = tag == "vivid" ? 3 : 0;
+                BrightnessSlider.Value = tag == "cinema" ? 1 : 0;
+                ContrastSlider.Value = tag == "noir" ? 16 : tag == "vivid" ? 7 : tag == "cinema" ? 5 : 0;
+                SaturationSlider.Value = tag == "noir" ? -50 : tag == "vivid" ? 16 : tag == "cinema" ? 6 : 0;
+                GammaSlider.Value = tag == "vivid" ? 3 : tag == "cinema" ? 2 : 0;
             }
             finally
             {
                 _isUpdatingVideoControls = false;
             }
 
-            ShowOsd("\uE790", $"Preset: {item.Content}");
+            ShowOsd("\uE790", $"画质预设：{item.Content}");
         }
         catch (Exception ex)
         {
@@ -1607,7 +3190,7 @@ public sealed partial class MainWindow : Window
 
     private void AspectCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_isUpdatingVideoControls || !_engine.IsInitialized) return;
+        if (!_isConstructed || _isUpdatingVideoControls || !_engine.IsInitialized) return;
         ApplyAspectByIndex(AspectCombo.SelectedIndex);
     }
 
@@ -1631,7 +3214,7 @@ public sealed partial class MainWindow : Window
             {
                 _isUpdatingVideoControls = false;
             }
-            ShowOsd("\uE799", $"Aspect: {item.Content}");
+            ShowOsd("\uE799", $"画幅：{item.Content}");
         }
         catch (Exception ex)
         {
@@ -1644,12 +3227,12 @@ public sealed partial class MainWindow : Window
         _rotationDegrees = (_rotationDegrees + 90) % 360;
         _engine.SetVideoRotate(_rotationDegrees);
         RotateText.Text = $"{_rotationDegrees}°";
-        ShowOsd("\uE7AD", $"Rotate {_rotationDegrees}°");
+        ShowOsd("\uE7AD", $"旋转 {_rotationDegrees}°");
     }
 
     private void EqSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
     {
-        if (_isUpdatingVideoControls || !_engine.IsInitialized) return;
+        if (!_isConstructed || _isUpdatingVideoControls || !_engine.IsInitialized) return;
         if (sender is Slider s && s.Tag is string prop)
         {
             _engine.SetVideoEq(prop, e.NewValue);
@@ -1669,8 +3252,10 @@ public sealed partial class MainWindow : Window
         RotateText.Text = "0°";
         _isUpdatingVideoControls = false;
 
+        SetWidescreen239Mode(false, notify: false);
         _engine.ResetVideoAdjustments();
-        ShowOsd("\uE777", "Video Adjustments Reset");
+        ApplyLumenColorPreset("original", notify: false);
+        ShowOsd("\uE777", "画面与色彩参数已重置");
     }
 
     private void AudioTrackCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -1679,7 +3264,7 @@ public sealed partial class MainWindow : Window
         if (AudioTrackCombo.SelectedItem is TrackItem track)
         {
             _engine.SetAudioTrack(track.Id);
-            ShowOsd("\uE767", $"Audio: {track.DisplayName}");
+            ShowOsd("\uE767", $"音轨：{track.DisplayName}");
         }
     }
 
@@ -1689,7 +3274,8 @@ public sealed partial class MainWindow : Window
         if (SubtitleTrackCombo.SelectedItem is TrackItem track)
         {
             _engine.SetSubtitleTrack(track.Id);
-            ShowOsd("\uED1E", track.Id == 0 ? "Subtitles Off" : $"Subtitle: {track.DisplayName}");
+            UpdateSubtitleActiveIndicator();
+            ShowOsd("\uED1E", track.Id == 0 ? "字幕已关闭" : $"字幕：{track.DisplayName}");
         }
     }
 
@@ -1706,8 +3292,9 @@ public sealed partial class MainWindow : Window
         var file = await picker.PickSingleFileAsync();
         if (file != null)
         {
+            StoreSandboxAccess.RememberStorageItem(file);
             _engine.AddExternalSubtitle(file.Path);
-            ShowOsd("\uED1E", $"Loaded: {file.Name}");
+            ShowOsd("\uED1E", $"已加载字幕：{file.Name}");
         }
     }
 
@@ -1715,21 +3302,20 @@ public sealed partial class MainWindow : Window
     {
         _subDelayTotal = Math.Round(_subDelayTotal - 0.1, 1);
         _engine.SetSubtitleDelay(-0.1);
-        ShowOsd("\uED1E", $"Subtitle Delay {_subDelayTotal:+0.0;-0.0;0.0}s");
+        ShowOsd("\uED1E", $"字幕延迟 {_subDelayTotal:+0.0;-0.0;0.0}s");
     }
 
     private void SubDelayPlus_Click(object sender, RoutedEventArgs e)
     {
         _subDelayTotal = Math.Round(_subDelayTotal + 0.1, 1);
         _engine.SetSubtitleDelay(0.1);
-        ShowOsd("\uED1E", $"Subtitle Delay {_subDelayTotal:+0.0;-0.0;0.0}s");
+        ShowOsd("\uED1E", $"字幕延迟 {_subDelayTotal:+0.0;-0.0;0.0}s");
     }
 
     private async void OpenDefaultAppsButton_Click(object sender, RoutedEventArgs e)
     {
         try
         {
-            // Directly opens Windows 11 Settings -> Default Apps -> FluentMPV
             var launched = await Launcher.LaunchUriAsync(new Uri("ms-settings:defaultapps?registeredAppUser=FluentMPV"));
             if (!launched)
             {
@@ -1750,7 +3336,7 @@ public sealed partial class MainWindow : Window
         var folder = Path.Combine(pictures, "FluentMPV");
         var file = Path.Combine(folder, $"shot_{DateTime.Now:yyyyMMdd_HHmmss}.png");
         _engine.TakeScreenshot(file);
-        ShowOsd("\uE722", "Screenshot saved to Pictures\\FluentMPV");
+        ShowOsd("\uE722", "截图已保存至 Pictures\\FluentMPV");
     }
 
     private void PlaylistListView_ItemClick(object sender, ItemClickEventArgs e)
@@ -1772,107 +3358,6 @@ public sealed partial class MainWindow : Window
         UpdatePlaylistSummary();
     }
 
-    // --- Phase 2: Hover Seekbar Thumbnail Preview ---
-    private void SeekSlider_PointerEntered(object sender, PointerRoutedEventArgs e)
-    {
-        _isHoveringSeekSlider = true;
-        UpdateSeekHoverPreview(e);
-    }
-
-    private void SeekSlider_PointerMoved(object sender, PointerRoutedEventArgs e)
-    {
-        if (_isHoveringSeekSlider)
-        {
-            UpdateSeekHoverPreview(e);
-        }
-    }
-
-    private void SeekSlider_PointerExited(object sender, PointerRoutedEventArgs e)
-    {
-        _isHoveringSeekSlider = false;
-        SeekPreviewCard.Visibility = Visibility.Collapsed;
-    }
-
-    private void UpdateSeekHoverPreview(PointerRoutedEventArgs e)
-    {
-        if (!_engine.HasMedia || _engine.Duration <= 0 || SeekSlider.ActualWidth <= 10)
-        {
-            SeekPreviewCard.Visibility = Visibility.Collapsed;
-            return;
-        }
-
-        var localPt = e.GetCurrentPoint(SeekSlider).Position;
-        var ratio = Math.Clamp(localPt.X / SeekSlider.ActualWidth, 0.0, 1.0);
-        var hoverSec = ratio * _engine.Duration;
-        SeekPreviewTimeText.Text = FormatTime(hoverSec);
-
-        // Position floating preview card centered directly above hovered seekbar X, clamped to window bounds
-        var rootPt = e.GetCurrentPoint(RootGrid).Position;
-        bool showThumb = _settingsStore.Current.SeekbarThumbnailsEnabled &&
-                         !_engine.IsAudioOnly &&
-                         SeekbarThumbnailService.CanGenerateForPath(_currentMediaPath);
-
-        SeekPreviewImageHost.Visibility = showThumb ? Visibility.Visible : Visibility.Collapsed;
-        double cardWidth = showThumb ? 236 : 74;
-        double clampedX = Math.Clamp(rootPt.X - cardWidth / 2.0, 14, Math.Max(14, RootGrid.ActualWidth - cardWidth - 14));
-        SeekPreviewTranslate.X = clampedX;
-        SeekPreviewCard.Visibility = Visibility.Visible;
-
-        if (showThumb)
-        {
-            int bucket = SeekbarThumbnailService.QuantizeSeconds(hoverSec);
-            if (bucket != _activePreviewBucket)
-            {
-                _activePreviewBucket = bucket;
-                var cached = _thumbnailService.RequestThumbnail(_currentMediaPath, hoverSec);
-                if (cached != null)
-                {
-                    RenderThumbnailToImage(cached);
-                }
-            }
-        }
-    }
-
-    private void OnThumbnailReady(ThumbnailFrame frame)
-    {
-        DispatcherQueue.TryEnqueue(() =>
-        {
-            if (!_isHoveringSeekSlider ||
-                !string.Equals(frame.MediaPath, _currentMediaPath, StringComparison.OrdinalIgnoreCase))
-            {
-                return;
-            }
-            if (Math.Abs(frame.BucketSeconds - _activePreviewBucket) <= 4)
-            {
-                RenderThumbnailToImage(frame);
-            }
-        });
-    }
-
-    private void RenderThumbnailToImage(ThumbnailFrame frame)
-    {
-        try
-        {
-            if (_seekPreviewBitmap == null ||
-                _seekPreviewBitmap.PixelWidth != frame.Width ||
-                _seekPreviewBitmap.PixelHeight != frame.Height)
-            {
-                _seekPreviewBitmap = new WriteableBitmap(frame.Width, frame.Height);
-                SeekPreviewImage.Source = _seekPreviewBitmap;
-            }
-
-            using var stream = _seekPreviewBitmap.PixelBuffer.AsStream();
-            stream.Position = 0;
-            stream.Write(frame.BgraPixels, 0, frame.BgraPixels.Length);
-            _seekPreviewBitmap.Invalidate();
-        }
-        catch (Exception ex)
-        {
-            AppLogger.Error("RenderThumbnailToImage failed", ex);
-        }
-    }
-
-    // --- Phase 2: Mini Music Mode (Pure Audio Overlay) ---
     private void UpdateAudioModeOverlay()
     {
         var info = _engine.QueryAudioMetadata(_currentMediaPath);
@@ -1891,20 +3376,19 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    // --- Phase 2: Dual Subtitles & Subtitle Styling ---
     private void SecondarySubtitleCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_isUpdatingTrackCombos) return;
         if (SecondarySubtitleCombo.SelectedItem is TrackItem track)
         {
             _engine.SetSecondarySubtitleTrack(track.Id);
-            ShowOsd("\uED1E", track.Id == 0 ? "Dual Subtitle: Off" : $"2nd Subtitle: {track.DisplayName}");
+            ShowOsd("\uED1E", track.Id == 0 ? "双语次字幕：关" : $"次字幕：{track.DisplayName}");
         }
     }
 
     private void SubStyleSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
     {
-        if (_isUpdatingSettingsUi || !_engine.IsInitialized || SubSizeSlider == null || SubMarginSlider == null) return;
+        if (!_isConstructed || _isUpdatingSettingsUi || !_engine.IsInitialized || SubSizeSlider == null || SubMarginSlider == null) return;
         _settingsStore.Current.SubtitleFontSize = SubSizeSlider.Value;
         _settingsStore.Current.SubtitleMarginY = (int)Math.Round(SubMarginSlider.Value);
         ApplyAndSaveSubtitleStyle();
@@ -1912,7 +3396,7 @@ public sealed partial class MainWindow : Window
 
     private void SubColorCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_isUpdatingSettingsUi || !_engine.IsInitialized) return;
+        if (!_isConstructed || _isUpdatingSettingsUi || !_engine.IsInitialized) return;
         if (SubColorCombo.SelectedItem is ComboBoxItem item && item.Tag is string colorHex)
         {
             _settingsStore.Current.SubtitleColor = colorHex;
@@ -1925,10 +3409,10 @@ public sealed partial class MainWindow : Window
     {
         var s = _settingsStore.Current;
         _engine.ApplySubtitleStyle(s.SubtitleFontFamily, s.SubtitleFontSize, s.SubtitleColor, s.SubtitleMarginY, s.SecondarySubtitleScale);
+        _engine.SetSubtitlePillBackdrop(string.Equals(s.SubtitleAppearance, "pill", StringComparison.OrdinalIgnoreCase));
         _settingsStore.Save();
     }
 
-    // --- Phase 2: One-Click Built-in GLSL Shaders ---
     private void CtxShader_Click(object sender, RoutedEventArgs e)
     {
         if (sender is ToggleMenuFlyoutItem item && item.Tag is string profile)
@@ -1939,7 +3423,7 @@ public sealed partial class MainWindow : Window
 
     private void ShaderCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_isUpdatingVideoControls || !_engine.IsInitialized) return;
+        if (!_isConstructed || _isUpdatingVideoControls || !_engine.IsInitialized) return;
         if (ShaderCombo.SelectedItem is ComboBoxItem item && item.Tag is string profile)
         {
             ApplyGlslShader(profile);
@@ -1968,10 +3452,12 @@ public sealed partial class MainWindow : Window
             _isUpdatingVideoControls = false;
         }
 
-        ShowOsd("\uE945", $"Shader: {ShaderManager.GetDisplayName(profile)}");
+        ShowOsd("\uE945", $"着色器：{ShaderManager.GetDisplayName(profile)}");
     }
 
-    // --- Phase 2: Modern Settings Panel & Persistence ---
+    // =========================================================================
+    // Settings, LGPL Attribution Modal (§6.3) & Persistence
+    // =========================================================================
     private void SyncUiFromSettings()
     {
         var s = _settingsStore.Current;
@@ -1987,6 +3473,9 @@ public sealed partial class MainWindow : Window
 
             SubSizeSlider.Value = s.SubtitleFontSize;
             SubMarginSlider.Value = s.SubtitleMarginY;
+            _subMarginCurrent = s.SubtitleMarginY;
+            _subMarginTo = s.SubtitleMarginY;
+
             SubColorCombo.SelectedIndex = s.SubtitleColor switch
             {
                 "#FFFFE066" => 1,
@@ -2007,10 +3496,10 @@ public sealed partial class MainWindow : Window
             DecodeModeCombo.SelectedIndex = s.DecodeMode switch { "hw" => 1, "sw" => 2, _ => 0 };
             PresetCombo.SelectedIndex = s.VisualPreset switch
             {
-                "cinema-hdr" => 1,
-                "anime-crisp" => 2,
+                "original" => 1,
+                "cinema" or "cinema-hdr" => 2,
                 "vivid" => 3,
-                "low-power" => 4,
+                "noir" => 4,
                 _ => 0
             };
             ShaderCombo.SelectedIndex = s.ShaderProfile switch
@@ -2020,6 +3509,34 @@ public sealed partial class MainWindow : Window
                 ShaderManager.ProfileClarityBoost => 3,
                 _ => 0
             };
+
+            bool pillSub = string.Equals(s.SubtitleAppearance, "pill", StringComparison.OrdinalIgnoreCase);
+            UpdateOptionPillHighlight(SubStyleCleanBtn, !pillSub);
+            UpdateOptionPillHighlight(SubStylePillBtn, pillSub);
+
+            UpdateOptionPillHighlight(SubModeDualBtn, _activeSubtitleMode == "dual");
+            UpdateOptionPillHighlight(SubModeZhBtn, _activeSubtitleMode == "zh");
+            UpdateOptionPillHighlight(SubModeEnBtn, _activeSubtitleMode == "en");
+            UpdateOptionPillHighlight(SubModeOffBtn, _activeSubtitleMode == "off");
+
+            UpdateOptionPillHighlight(PopFilterOriginal, s.VisualPreset is "original" or "balanced");
+            UpdateOptionPillHighlight(PopFilterCinema, s.VisualPreset is "cinema" or "cinema-hdr");
+            UpdateOptionPillHighlight(PopFilterVivid, s.VisualPreset == "vivid");
+            UpdateOptionPillHighlight(PopFilterNoir, s.VisualPreset == "noir");
+
+            UpdateOptionPillHighlight(PopAspect169, !_isWidescreen239);
+            UpdateOptionPillHighlight(PopAspect239, _isWidescreen239);
+
+            SetThemeModeCombo.SelectedIndex = s.ThemeMode switch
+            {
+                "dark" => 1,
+                "light" => 2,
+                _ => 0
+            };
+            SetCustomAccentBox.Text = s.AccentColor;
+
+            SyncSpeedPills(1.0);
+            SyncPinControlsPill();
         }
         finally
         {
@@ -2028,7 +3545,213 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void SettingsButton_Click(object sender, RoutedEventArgs e) => ToggleSettingsOverlay();
+    private void SettingsThemeMode_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_isConstructed || _isUpdatingSettingsUi) return;
+        if (SetThemeModeCombo.SelectedItem is ComboBoxItem item && item.Tag is string mode)
+        {
+            ApplyThemeMode(mode, save: true);
+        }
+    }
+
+    private void ApplyThemeMode(string mode, bool save)
+    {
+        // Locked to Cinema Dark Mode across the entire app for consistent contrast & frosted glass legibility
+        RootGrid.RequestedTheme = ElementTheme.Dark;
+
+        if (save)
+        {
+            _settingsStore.Current.ThemeMode = "dark";
+            _settingsStore.Save();
+        }
+
+        UpdateTitleBarThemeColors();
+        ApplyOverlayThemeHarmony();
+    }
+
+    private void ApplyOverlayThemeHarmony()
+    {
+        TopChrome.RequestedTheme = ElementTheme.Dark;
+        SettingsOverlay.RequestedTheme = ElementTheme.Dark;
+        AboutOverlay.RequestedTheme = ElementTheme.Dark;
+        LicensesOverlay.RequestedTheme = ElementTheme.Dark;
+        NetworkLibraryOverlay.RequestedTheme = ElementTheme.Dark;
+    }
+
+    private void UpdateTitleBarThemeColors()
+    {
+        bool isLightWelcome = _isWelcomeTargetVisible && RootGrid.ActualTheme == ElementTheme.Light;
+
+        TopChromeVignette.Visibility = isLightWelcome ? Visibility.Collapsed : Visibility.Visible;
+
+        if (isLightWelcome)
+        {
+            HeroLeftVignette.Background = new LinearGradientBrush
+            {
+                StartPoint = new Windows.Foundation.Point(0, 0),
+                EndPoint = new Windows.Foundation.Point(1, 0),
+                GradientStops =
+                {
+                    new GradientStop { Color = Windows.UI.Color.FromArgb(216, 244, 246, 250), Offset = 0.0 },
+                    new GradientStop { Color = Windows.UI.Color.FromArgb(148, 244, 246, 250), Offset = 0.42 },
+                    new GradientStop { Color = Windows.UI.Color.FromArgb(44, 244, 246, 250), Offset = 0.80 },
+                    new GradientStop { Color = Windows.UI.Color.FromArgb(20, 244, 246, 250), Offset = 1.0 }
+                }
+            };
+            HeroBottomFade.Background = new LinearGradientBrush
+            {
+                StartPoint = new Windows.Foundation.Point(0, 0),
+                EndPoint = new Windows.Foundation.Point(0, 1),
+                GradientStops =
+                {
+                    new GradientStop { Color = Windows.UI.Color.FromArgb(196, 244, 246, 250), Offset = 0.0 },
+                    new GradientStop { Color = Windows.UI.Color.FromArgb(82, 244, 246, 250), Offset = 0.42 },
+                    new GradientStop { Color = Windows.UI.Color.FromArgb(44, 244, 246, 250), Offset = 1.0 }
+                }
+            };
+        }
+        else
+        {
+            HeroLeftVignette.Background = new LinearGradientBrush
+            {
+                StartPoint = new Windows.Foundation.Point(0, 0),
+                EndPoint = new Windows.Foundation.Point(1, 0),
+                GradientStops =
+                {
+                    new GradientStop { Color = Windows.UI.Color.FromArgb(120, 8, 10, 15), Offset = 0.0 },
+                    new GradientStop { Color = Windows.UI.Color.FromArgb(54, 8, 10, 15), Offset = 0.38 },
+                    new GradientStop { Color = Windows.UI.Color.FromArgb(0, 8, 10, 15), Offset = 0.72 }
+                }
+            };
+            HeroBottomFade.Background = new LinearGradientBrush
+            {
+                StartPoint = new Windows.Foundation.Point(0, 0),
+                EndPoint = new Windows.Foundation.Point(0, 1),
+                GradientStops =
+                {
+                    new GradientStop { Color = Windows.UI.Color.FromArgb(40, 8, 10, 15), Offset = 0.0 },
+                    new GradientStop { Color = Windows.UI.Color.FromArgb(10, 8, 10, 15), Offset = 0.45 },
+                    new GradientStop { Color = Windows.UI.Color.FromArgb(36, 8, 10, 15), Offset = 1.0 }
+                }
+            };
+        }
+
+        if (_appWindow != null && AppWindowTitleBar.IsCustomizationSupported())
+        {
+            var tb = _appWindow.TitleBar;
+            if (isLightWelcome)
+            {
+                tb.ButtonForegroundColor = Windows.UI.Color.FromArgb(224, 20, 22, 26);
+                tb.ButtonHoverBackgroundColor = Windows.UI.Color.FromArgb(24, 0, 0, 0);
+            }
+            else
+            {
+                tb.ButtonForegroundColor = Windows.UI.Color.FromArgb(236, 255, 255, 255);
+                tb.ButtonHoverBackgroundColor = Windows.UI.Color.FromArgb(36, 255, 255, 255);
+            }
+        }
+    }
+
+    private void AccentPreset_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is string hex)
+        {
+            SetCustomAccentBox.Text = hex;
+            ApplyAccentColor(hex, save: true);
+            ShowOsd("\uE790", $"强调色已更新为 {hex}");
+        }
+    }
+
+    private void ApplyCustomAccent_Click(object sender, RoutedEventArgs e)
+    {
+        var raw = (SetCustomAccentBox.Text ?? string.Empty).Trim();
+        if (!raw.StartsWith('#')) raw = "#" + raw;
+        if (TryParseHexColor(raw, out _))
+        {
+            ApplyAccentColor(raw, save: true);
+            ShowOsd("\uE790", $"强调色已更新为 {raw.ToUpperInvariant()}");
+        }
+        else
+        {
+            ShowOsd("\uE783", "请输入有效色值，例如 #FFB547");
+        }
+    }
+
+    private void ApplyAccentColor(string hex, bool save)
+    {
+        if (!TryParseHexColor(hex, out var color)) return;
+
+        // Luminance check for crisp readable foreground text on accent buttons
+        double lum = (0.299 * color.R + 0.587 * color.G + 0.114 * color.B) / 255.0;
+        var fgColor = lum > 0.58
+            ? Windows.UI.Color.FromArgb(255, 20, 16, 10)
+            : Windows.UI.Color.FromArgb(255, 255, 255, 255);
+
+        if (Application.Current.Resources["FmAccentBrush"] is SolidColorBrush accentBrush)
+        {
+            accentBrush.Color = color;
+        }
+        if (Application.Current.Resources["FmAccentForegroundBrush"] is SolidColorBrush fgBrush)
+        {
+            fgBrush.Color = fgColor;
+        }
+
+        if (save)
+        {
+            _settingsStore.Current.AccentColor = $"#{color.A:X2}{color.R:X2}{color.G:X2}{color.B:X2}";
+            _settingsStore.Save();
+        }
+    }
+
+    private static bool TryParseHexColor(string? hex, out Windows.UI.Color color)
+    {
+        color = Windows.UI.Color.FromArgb(255, 255, 181, 71);
+        if (string.IsNullOrWhiteSpace(hex)) return false;
+        var s = hex.Trim().TrimStart('#');
+        if (s.Length == 6 &&
+            byte.TryParse(s[0..2], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte r) &&
+            byte.TryParse(s[2..4], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte g) &&
+            byte.TryParse(s[4..6], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte b))
+        {
+            color = Windows.UI.Color.FromArgb(255, r, g, b);
+            return true;
+        }
+        if (s.Length == 8 &&
+            byte.TryParse(s[0..2], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte a) &&
+            byte.TryParse(s[2..4], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte r2) &&
+            byte.TryParse(s[4..6], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte g2) &&
+            byte.TryParse(s[6..8], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte b2))
+        {
+            color = Windows.UI.Color.FromArgb(a, r2, g2, b2);
+            return true;
+        }
+        return false;
+    }
+
+    private void OpenAboutButton_Click(object sender, RoutedEventArgs e)
+    {
+        CloseActivePopover();
+        ApplyOverlayThemeHarmony();
+        SettingsOverlay.Visibility = Visibility.Collapsed;
+        AboutOverlay.Visibility = Visibility.Visible;
+        ShowChrome(keepVisible: true);
+    }
+
+    private void CloseAboutButton_Click(object sender, RoutedEventArgs e) => CloseAboutOverlay();
+
+    private void CloseAboutOverlay()
+    {
+        AboutOverlay.Visibility = Visibility.Collapsed;
+        SyncOverlayLockWithController();
+        ResetAutoHideTimer();
+    }
+
+    private void SettingsButton_Click(object sender, RoutedEventArgs e)
+    {
+        CloseActivePopover();
+        ToggleSettingsOverlay();
+    }
+
     private void CloseSettingsButton_Click(object sender, RoutedEventArgs e) => CloseSettingsOverlay();
 
     private void ToggleSettingsOverlay()
@@ -2039,9 +3762,9 @@ public sealed partial class MainWindow : Window
         }
         else
         {
+            ApplyOverlayThemeHarmony();
             SyncUiFromSettings();
             SettingsOverlay.Visibility = Visibility.Visible;
-            _oscController.SetDrawerOpen(true, _engine.HasMedia, _engine.IsPaused);
             ShowChrome(keepVisible: true);
         }
     }
@@ -2049,13 +3772,31 @@ public sealed partial class MainWindow : Window
     private void CloseSettingsOverlay()
     {
         SettingsOverlay.Visibility = Visibility.Collapsed;
-        _oscController.SetDrawerOpen(SideDrawer.Visibility == Visibility.Visible, _engine.HasMedia, _engine.IsPaused);
+        SyncOverlayLockWithController();
+        ResetAutoHideTimer();
+    }
+
+    private void OpenLicensesButton_Click(object sender, RoutedEventArgs e)
+    {
+        CloseActivePopover();
+        ApplyOverlayThemeHarmony();
+        LgplNoticeTextBlock.Text = StoreSandboxAccess.GetLgplOpenSourceNoticeText();
+        LicensesOverlay.Visibility = Visibility.Visible;
+        ShowChrome(keepVisible: true);
+    }
+
+    private void CloseLicensesButton_Click(object sender, RoutedEventArgs e) => CloseLicensesOverlay();
+
+    private void CloseLicensesOverlay()
+    {
+        LicensesOverlay.Visibility = Visibility.Collapsed;
+        SyncOverlayLockWithController();
         ResetAutoHideTimer();
     }
 
     private void SettingsToggle_Changed(object sender, RoutedEventArgs e)
     {
-        if (_isUpdatingSettingsUi || SetAutoResumeToggle == null || SetAutoFolderToggle == null ||
+        if (!_isConstructed || _isUpdatingSettingsUi || SetAutoResumeToggle == null || SetAutoFolderToggle == null ||
             SetSingleInstanceToggle == null || SetThumbnailsToggle == null)
         {
             return;
@@ -2081,8 +3822,11 @@ public sealed partial class MainWindow : Window
     {
         _settingsStore.ResetToDefaults();
         SyncUiFromSettings();
+        ApplyThemeMode(_settingsStore.Current.ThemeMode, save: false);
+        ApplyAccentColor(_settingsStore.Current.AccentColor, save: false);
         _engine.ApplyPersistedSettings(_settingsStore.Current);
-        ShowOsd("\uE777", "Settings Reset to Defaults");
+        UpdateAmbientGlowState();
+        ShowOsd("\uE777", "已恢复默认设置");
     }
 
     private void SettingsSubPlugin_TextChanged(object sender, TextChangedEventArgs e)
@@ -2092,12 +3836,14 @@ public sealed partial class MainWindow : Window
         _settingsStore.Save();
     }
 
-    // --- Phase 3: Zero-Telemetry On-Demand Update Checker ---
     private async void CheckUpdatesButton_Click(object sender, RoutedEventArgs e)
     {
+        if (StoreSandboxAccess.IsPackagedApp) return;
+
         CheckUpdatesBtn.IsEnabled = false;
         OpenReleasePageBtn.Visibility = Visibility.Collapsed;
-        UpdateStatusText.Text = "Checking GitHub Releases...";
+        UpdateStatusText.Visibility = Visibility.Visible;
+        UpdateStatusText.Text = "正在检查 GitHub Releases...";
         try
         {
             var result = await UpdateCheckerService.CheckLatestAsync();
@@ -2122,12 +3868,13 @@ public sealed partial class MainWindow : Window
         await Launcher.LaunchUriAsync(new Uri(url));
     }
 
-    // --- Phase 3: Optional Modular Subtitle Plugin Runner ---
     private async void RunSubtitlePluginButton_Click(object sender, RoutedEventArgs e)
     {
+        if (StoreSandboxAccess.IsPackagedApp) return;
+
         if (!_engine.HasMedia || string.IsNullOrWhiteSpace(_currentMediaPath))
         {
-            ShowOsd("\uED1E", "Open a local video first");
+            ShowOsd("\uED1E", "请先打开本地视频");
             return;
         }
 
@@ -2135,12 +3882,12 @@ public sealed partial class MainWindow : Window
         if (string.IsNullOrWhiteSpace(template))
         {
             ToggleSettingsOverlay();
-            ShowOsd("\uE713", "Configure Subtitle Plugin CLI in Settings");
+            ShowOsd("\uE713", "请在设置中配置字幕生成 CLI");
             return;
         }
 
         RunSubtitlePluginBtn.IsEnabled = false;
-        ShowOsd("\uE945", "Running subtitle plugin...");
+        ShowOsd("\uE945", "正在生成外挂字幕...");
         try
         {
             var res = await SubtitlePluginService.RunGeneratorAsync(template, _currentMediaPath);
@@ -2160,156 +3907,11 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    // --- Phase 3: Direct NAS / Emby / Jellyfin / WebDAV Browser ---
-    private void OpenNetworkLibraryButton_Click(object sender, RoutedEventArgs e) => ToggleNetworkLibraryOverlay();
-    private void CloseNetworkLibraryButton_Click(object sender, RoutedEventArgs e) => CloseNetworkLibraryOverlay();
+    // Network Media Library handlers live in MainWindow.Network.cs
 
-    private void ToggleNetworkLibraryOverlay()
-    {
-        if (NetworkLibraryOverlay.Visibility == Visibility.Visible)
-        {
-            CloseNetworkLibraryOverlay();
-            return;
-        }
-
-        RefreshServerListUi();
-        NetworkLibraryOverlay.Visibility = Visibility.Visible;
-        _oscController.SetDrawerOpen(true, _engine.HasMedia, _engine.IsPaused);
-        ShowChrome(keepVisible: true);
-    }
-
-    private void CloseNetworkLibraryOverlay()
-    {
-        NetworkLibraryOverlay.Visibility = Visibility.Collapsed;
-        _oscController.SetDrawerOpen(SideDrawer.Visibility == Visibility.Visible || SettingsOverlay.Visibility == Visibility.Visible, _engine.HasMedia, _engine.IsPaused);
-        ResetAutoHideTimer();
-    }
-
-    private void RefreshServerListUi()
-    {
-        ServerListView.ItemsSource = _serverStore.GetAll();
-    }
-
-    private async void AddServerButton_Click(object sender, RoutedEventArgs e)
-    {
-        var endpoint = NewServerEndpointBox.Text?.Trim() ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(endpoint))
-        {
-            RemoteStatusText.Text = "Please enter a WebDAV URL, Emby/Jellyfin URL, or SMB path (e.g. \\\\NAS\\Movies).";
-            return;
-        }
-
-        var tag = (NewServerTypeCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "webdav";
-        var type = tag switch
-        {
-            "emby" => NetworkServerType.EmbyJellyfin,
-            "smb" => NetworkServerType.SmbShare,
-            _ => NetworkServerType.WebDav
-        };
-
-        var profile = new NetworkServerProfile
-        {
-            Name = string.IsNullOrWhiteSpace(NewServerNameBox.Text) ? endpoint : NewServerNameBox.Text.Trim(),
-            Type = type,
-            Endpoint = endpoint,
-            Username = NewServerUserBox.Text?.Trim() ?? string.Empty,
-            Secret = NewServerSecretBox.Password ?? string.Empty
-        };
-
-        _serverStore.AddOrUpdate(profile);
-        RefreshServerListUi();
-        NewServerNameBox.Text = string.Empty;
-        NewServerEndpointBox.Text = string.Empty;
-        NewServerUserBox.Text = string.Empty;
-        NewServerSecretBox.Password = string.Empty;
-
-        await ConnectAndBrowseServerAsync(profile, null, profile.Name, resetStack: true);
-    }
-
-    private void DeleteServerButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (ServerListView.SelectedItem is NetworkServerProfile selected)
-        {
-            _serverStore.Remove(selected.Id);
-            RefreshServerListUi();
-            if (_activeRemoteServer?.Id == selected.Id)
-            {
-                _activeRemoteServer = null;
-                RemoteItemsListView.ItemsSource = null;
-                RemotePathText.Text = "Server removed.";
-            }
-        }
-    }
-
-    private async void ServerListView_ItemClick(object sender, ItemClickEventArgs e)
-    {
-        if (e.ClickedItem is NetworkServerProfile profile)
-        {
-            await ConnectAndBrowseServerAsync(profile, null, profile.Name, resetStack: true);
-        }
-    }
-
-    private async void RemoteItemsListView_ItemClick(object sender, ItemClickEventArgs e)
-    {
-        if (e.ClickedItem is not RemoteMediaItem item || _activeRemoteServer == null) return;
-
-        if (item.IsFolder)
-        {
-            await ConnectAndBrowseServerAsync(_activeRemoteServer, item.PathOrId, item.Name, resetStack: false);
-        }
-        else if (!string.IsNullOrWhiteSpace(item.PlayableUrl))
-        {
-            CloseNetworkLibraryOverlay();
-            OpenPaths(new[] { item.PlayableUrl });
-            ShowOsd("\uE8CE", $"Streaming: {item.Name}");
-        }
-    }
-
-    private async void RemoteBackButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (_activeRemoteServer == null || _remoteNavStack.Count <= 1) return;
-        _remoteNavStack.Pop();
-        var prev = _remoteNavStack.Pop();
-        await ConnectAndBrowseServerAsync(_activeRemoteServer, prev.Key, prev.Label, resetStack: false);
-    }
-
-    private async Task ConnectAndBrowseServerAsync(NetworkServerProfile server, string? pathOrParentId, string label, bool resetStack)
-    {
-        _activeRemoteServer = server;
-        if (resetStack)
-        {
-            _remoteNavStack.Clear();
-        }
-        _remoteNavStack.Push((pathOrParentId, label));
-        RemoteBackBtn.IsEnabled = _remoteNavStack.Count > 1;
-        RemotePathText.Text = $"{server.Name} / {label}";
-        RemoteStatusText.Text = string.Empty;
-        RemoteLoadingRing.Visibility = Visibility.Visible;
-        RemoteLoadingRing.IsActive = true;
-
-        try
-        {
-            var items = await _networkLibrary.BrowseAsync(server, pathOrParentId);
-            RemoteItemsListView.ItemsSource = items;
-            if (items.Count == 0)
-            {
-                RemoteStatusText.Text = "Folder is empty or contains no supported media files.";
-            }
-        }
-        catch (Exception ex)
-        {
-            RemoteItemsListView.ItemsSource = null;
-            RemoteStatusText.Text = $"Connection error: {ex.Message}";
-            AppLogger.Error($"NetworkLibrary browse failed ({server.Type})", ex);
-        }
-        finally
-        {
-            RemoteLoadingRing.IsActive = false;
-            RemoteLoadingRing.Visibility = Visibility.Collapsed;
-        }
-    }
-
-    // --- Hidden Debug Mode & Crash Diagnostics ---
+    // =========================================================================
+    // Hidden Debug Mode & Automated End-to-End Stress Harness
+    // =========================================================================
     private void WelcomeBrandImage_Tapped(object sender, TappedRoutedEventArgs e)
     {
         long now = Environment.TickCount64;
@@ -2338,13 +3940,13 @@ public sealed partial class MainWindow : Window
             CrashDiagnostics.RecordBreadcrumb("DIAG", "INFO", "Hidden Debug Mode ENABLED.");
             RefreshDebugOverlay();
             _debugTimer.Start();
-            if (announce) ShowOsd("\uEBE8", "Hidden Debug Mode: ON (Ctrl+Shift+D)");
+            if (announce) ShowOsd("\uEBE8", "Debug 诊断面板已开启 (Ctrl+Shift+D)");
         }
         else
         {
             _debugTimer.Stop();
             CrashDiagnostics.RecordBreadcrumb("DIAG", "INFO", "Hidden Debug Mode DISABLED.");
-            if (announce) ShowOsd("\uEBE8", "Hidden Debug Mode: OFF");
+            if (announce) ShowOsd("\uEBE8", "Debug 诊断面板已关闭");
         }
     }
 
@@ -2380,13 +3982,13 @@ public sealed partial class MainWindow : Window
             var liveState = $"File={stats.FileName}\nDecoder={stats.DecoderDisplayText} (Mode={stats.ConfiguredDecodeMode})\nResolution={stats.ResolutionAndFpsText}\nCodec={stats.VideoCodecLine}\nDropped={stats.DroppedAndSyncLine}\nFramesRendered={VideoView.TotalFramesRendered}";
             var zipPath = CrashDiagnostics.ExportDiagnosticBundle(liveState);
             RefreshDebugOverlay();
-            ShowOsd("\uE74E", $"Saved: {Path.GetFileName(zipPath)}");
+            ShowOsd("\uE74E", $"已导出: {Path.GetFileName(zipPath)}");
             System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{zipPath}\"");
         }
         catch (Exception ex)
         {
             AppLogger.Error("ExportDebugBundle_Click failed", ex);
-            ShowOsd("\uE783", "Failed to export diagnostic ZIP");
+            ShowOsd("\uE783", "导出诊断包失败");
         }
     }
 
@@ -2404,9 +4006,9 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Built-in end-to-end GUI + GPU + libmpv stress harness triggered via `--stress-test <folder>`.
-    /// Exercises real fullscreen toggles, all 5 visual presets, multi-codec video switches,
-    /// GPU/CPU decoder switches, rapid seeks, PiP, Stats for Nerds, and side drawer tabs.
+    /// Built-in end-to-end GUI + GPU + LUMEN feature stress harness triggered via `--stress-test <folder>`.
+    /// Exercises 4-quadrant ambient sampling, segmented chapters, 4 LUMEN color presets, 2.39:1 letterbox animation,
+    /// 4-mode subtitle switching, Smart Subtitle Lift, Popovers, 288px Drawer, CompactOverlay PiP, and Fullscreen.
     /// </summary>
     private async Task RunAutomatedStressTestAsync(string mediaDir)
     {
@@ -2437,87 +4039,106 @@ public sealed partial class MainWindow : Window
             await Task.Delay(500);
             ToggleStatsForNerds(forceVisible: true);
 
-            // Multi-codec playback + 20 fullscreen toggles + 20 visual preset switches + 12 decode switches + 24 seeks
             for (int c = 0; c < clips.Count; c++)
             {
                 OpenPaths(new[] { clips[c] });
                 videoSwitches++;
-                await Task.Delay(750);
+                await Task.Delay(700);
 
-                // 5 rapid Fullscreen <-> Windowed toggles per clip (20+ total across 4 clips)
-                for (int f = 0; f < 5; f++)
+                // Exercise the playback info panel live refresh (graphs + codec telemetry)
+                RefreshStatsForNerds();
+                await Task.Delay(120);
+
+                // Exercise Fullscreen <-> Windowed transitions
+                for (int f = 0; f < 4; f++)
                 {
                     ToggleFullscreen();
                     fullscreenToggles++;
-                    await Task.Delay(220);
+                    await Task.Delay(200);
                 }
                 if (_isFullscreen)
                 {
                     ToggleFullscreen();
                     fullscreenToggles++;
-                    await Task.Delay(220);
+                    await Task.Delay(180);
                 }
 
-                // Switch across all 5 Visual Presets live on this clip
-                for (int p = 0; p < 5; p++)
+                // Exercise all 4 LUMEN HDR/Color presets
+                foreach (var preset in new[] { "original", "cinema", "vivid", "noir", "original" })
                 {
-                    ApplyVisualPresetByIndex(p);
+                    ApplyLumenColorPreset(preset, notify: true);
                     presetSwitches++;
-                    await Task.Delay(140);
-                }
-                ApplyVisualPresetByIndex(0);
-
-                // Switch across all 4 built-in GLSL Shader profiles live on this clip
-                foreach (var sh in new[] { ShaderManager.ProfileAnimeLineArt, ShaderManager.ProfileCinemaCas, ShaderManager.ProfileClarityBoost, ShaderManager.ProfileNone })
-                {
-                    ApplyGlslShader(sh);
                     await Task.Delay(120);
                 }
 
-                // Switch Aspect ratios & Rotation
-                ApplyAspectByIndex((c % 4) + 1);
-                RotateButton_Click(this, new RoutedEventArgs());
-                await Task.Delay(120);
-                ResetVideoButton_Click(this, new RoutedEventArgs());
-
-                // Live GPU <-> CPU Decoder toggle
-                ApplyDecodeMode(HardwareDecodeMode.ForceSoftware);
-                decodeSwitches++;
-                await Task.Delay(260);
-                ApplyDecodeMode(HardwareDecodeMode.ForceHardware);
-                decodeSwitches++;
-                await Task.Delay(260);
-                ApplyDecodeMode(HardwareDecodeMode.Auto);
-                decodeSwitches++;
+                // Exercise 2.39:1 Widescreen Cinema Letterbox animation
+                SetWidescreen239Mode(true, notify: true);
+                await Task.Delay(240);
+                SetWidescreen239Mode(false, notify: true);
                 await Task.Delay(180);
 
-                // Rapid forward/backward seeks
-                for (int s = 0; s < 6; s++)
+                // Exercise 4-mode Subtitle switching & appearance
+                foreach (var subMode in SubtitleModeCycle)
+                {
+                    ApplySubtitleLanguageMode(subMode, notify: true);
+                    await Task.Delay(80);
+                }
+                ApplySubtitleAppearance("pill", notify: false);
+                ApplySubtitleAppearance("clean", notify: false);
+
+                // Exercise GPU <-> CPU Decoder toggle
+                ApplyDecodeMode(HardwareDecodeMode.ForceSoftware);
+                decodeSwitches++;
+                await Task.Delay(220);
+                ApplyDecodeMode(HardwareDecodeMode.ForceHardware);
+                decodeSwitches++;
+                await Task.Delay(220);
+                ApplyDecodeMode(HardwareDecodeMode.Auto);
+                decodeSwitches++;
+                await Task.Delay(160);
+
+                // Rapid seeks & Smart Subtitle Lift hide/show
+                for (int s = 0; s < 5; s++)
                 {
                     PerformRelativeSeek(s % 2 == 0 ? 2.5 : -1.5);
                     seekOps++;
-                    await Task.Delay(90);
+                    await Task.Delay(85);
                 }
             }
 
-            // Exercise PiP + Side Drawer + Pause/Resume + OSC Hide/Show
-            TogglePipMode();
-            await Task.Delay(300);
-            TogglePipMode();
-            await Task.Delay(300);
+            // Exercise Popovers, Drawer, ForcedHidden (H), CompactOverlay PiP & LGPL modal
+            TogglePopover(SubPopover);
+            await Task.Delay(140);
+            TogglePopover(SettingsPopover);
+            await Task.Delay(140);
+            CloseActivePopover();
 
             ToggleDrawer(0);
-            await Task.Delay(120);
+            await Task.Delay(160);
             SwitchDrawerTab(1);
-            await Task.Delay(120);
+            await Task.Delay(100);
             SwitchDrawerTab(2);
+            await Task.Delay(100);
+            CloseSideDrawer();
+
+            ToggleForcedHiddenMode();
+            await Task.Delay(180);
+            ToggleForcedHiddenMode();
+            await Task.Delay(180);
+
+            TogglePipMode();
+            await Task.Delay(280);
+            TogglePipMode();
+            await Task.Delay(260);
+
+            OpenLicensesButton_Click(this, new RoutedEventArgs());
             await Task.Delay(120);
-            CloseDrawerButton_Click(this, new RoutedEventArgs());
+            CloseLicensesOverlay();
 
             _engine.TogglePause();
-            await Task.Delay(200);
+            await Task.Delay(180);
             _engine.TogglePause();
-            await Task.Delay(300);
+            await Task.Delay(240);
             ToggleStatsForNerds(forceVisible: false);
 
             sw.Stop();
@@ -2535,6 +4156,7 @@ public sealed partial class MainWindow : Window
                 $"VisualPresetSwitches={presetSwitches}",
                 $"DecodeModeSwitches={decodeSwitches}",
                 $"SeekOperations={seekOps}",
+                $"ChaptersDetected={_chapters.Count}",
                 $"TotalFramesRendered={frames}",
                 $"StartRamMB={startRamMB:F1}",
                 $"EndRamMB={endRamMB:F1}",
@@ -2565,7 +4187,7 @@ public sealed partial class MainWindow : Window
 
         var ts = TimeSpan.FromSeconds(seconds);
         return ts.TotalHours >= 1
-            ? ts.ToString(@"h\:mm\:ss")
-            : ts.ToString(@"mm\:ss");
+            ? ts.ToString(@"h\:mm\:ss", CultureInfo.InvariantCulture)
+            : ts.ToString(@"mm\:ss", CultureInfo.InvariantCulture);
     }
 }

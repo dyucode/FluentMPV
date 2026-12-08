@@ -10,54 +10,222 @@
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
 
-            <!-- IINA-inspired dark glass tokens -->
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="FmWindowBrush" Color="#FF0A0B0D" />
+                    <SolidColorBrush x:Key="FmTextBrush" Color="#F0FFFFFF" />
+                    <SolidColorBrush x:Key="FmMutedTextBrush" Color="#A8FFFFFF" />
+                    <SolidColorBrush x:Key="FmFaintTextBrush" Color="#70FFFFFF" />
+                    <SolidColorBrush x:Key="FmSurfaceBrush" Color="#16FFFFFF" />
+                    <SolidColorBrush x:Key="FmSurface2Brush" Color="#24FFFFFF" />
+                    <SolidColorBrush x:Key="FmLineBrush" Color="#24FFFFFF" />
+                    <AcrylicBrush
+                        x:Key="DrawerAcrylicBrush"
+                        TintColor="#141822"
+                        TintOpacity="0.38"
+                        TintLuminosityOpacity="0.50"
+                        FallbackColor="#CC141822" />
+                    <AcrylicBrush
+                        x:Key="WelcomeShelfAcrylicBrush"
+                        TintColor="#141822"
+                        TintOpacity="0.08"
+                        TintLuminosityOpacity="0.14"
+                        FallbackColor="#7012161F" />
+                    <SolidColorBrush x:Key="WelcomeShelfBorderBrush" Color="#2CFFFFFF" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="FmWindowBrush" Color="#FFF4F6FA" />
+                    <SolidColorBrush x:Key="FmTextBrush" Color="#EB14161A" />
+                    <SolidColorBrush x:Key="FmMutedTextBrush" Color="#A614161A" />
+                    <SolidColorBrush x:Key="FmFaintTextBrush" Color="#7014161A" />
+                    <SolidColorBrush x:Key="FmSurfaceBrush" Color="#18000000" />
+                    <SolidColorBrush x:Key="FmSurface2Brush" Color="#26000000" />
+                    <SolidColorBrush x:Key="FmLineBrush" Color="#24000000" />
+                    <AcrylicBrush
+                        x:Key="DrawerAcrylicBrush"
+                        TintColor="#F8FAFD"
+                        TintOpacity="0.68"
+                        TintLuminosityOpacity="0.80"
+                        FallbackColor="#F0F8FAFD" />
+                    <AcrylicBrush
+                        x:Key="WelcomeShelfAcrylicBrush"
+                        TintColor="#FFFFFF"
+                        TintOpacity="0.22"
+                        TintLuminosityOpacity="0.32"
+                        FallbackColor="#A0FFFFFF" />
+                    <SolidColorBrush x:Key="WelcomeShelfBorderBrush" Color="#78FFFFFF" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+
+            <!-- Win11 Native Typography (integer type ramp 12/14/20/28/42) -->
+            <FontFamily x:Key="UiFont">Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI</FontFamily>
+            <FontFamily x:Key="DisplayFont">Segoe UI Variable Display, Segoe UI Variable Text, Microsoft YaHei UI</FontFamily>
+            <FontFamily x:Key="MonoFont">Cascadia Mono, Consolas</FontFamily>
+            <FontFamily x:Key="ContentControlThemeFontFamily">Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI</FontFamily>
+
+            <!-- Default Accent (updated live via ApplyAccentColor when user customizes) -->
+            <Color x:Key="SystemAccentColor">#FFE89A2E</Color>
+            <Color x:Key="SystemAccentColorLight1">#FFF5A83A</Color>
+            <Color x:Key="SystemAccentColorLight2">#FFFFB547</Color>
+            <Color x:Key="SystemAccentColorLight3">#FFFFCB7D</Color>
+            <Color x:Key="SystemAccentColorDark1">#FFC97F1F</Color>
+            <Color x:Key="SystemAccentColorDark2">#FFA86614</Color>
+            <Color x:Key="SystemAccentColorDark3">#FF7F4B0A</Color>
+
+            <SolidColorBrush x:Key="FmAccentBrush" Color="#FFFFB547" />
+            <SolidColorBrush x:Key="FmAccentForegroundBrush" Color="#FF2B1800" />
+
+            <!-- Implicit text defaults -->
+            <Style TargetType="TextBlock">
+                <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
+            </Style>
+
+            <Style x:Key="FmCaptionText" TargetType="TextBlock">
+                <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="Foreground" Value="{ThemeResource FmMutedTextBrush}" />
+            </Style>
+            <Style x:Key="FmBodyText" TargetType="TextBlock">
+                <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
+                <Setter Property="FontSize" Value="14" />
+                <Setter Property="Foreground" Value="{ThemeResource FmTextBrush}" />
+            </Style>
+            <Style x:Key="FmBodyStrongText" TargetType="TextBlock">
+                <Setter Property="FontFamily" Value="{StaticResource UiFont}" />
+                <Setter Property="FontSize" Value="14" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Foreground" Value="{ThemeResource FmTextBrush}" />
+            </Style>
+            <Style x:Key="FmSubtitleText" TargetType="TextBlock">
+                <Setter Property="FontFamily" Value="{StaticResource DisplayFont}" />
+                <Setter Property="FontSize" Value="20" />
+                <Setter Property="FontWeight" Value="Bold" />
+                <Setter Property="Foreground" Value="{ThemeResource FmTextBrush}" />
+            </Style>
+            <Style x:Key="FmTitleText" TargetType="TextBlock">
+                <Setter Property="FontFamily" Value="{StaticResource DisplayFont}" />
+                <Setter Property="FontSize" Value="28" />
+                <Setter Property="FontWeight" Value="Bold" />
+                <Setter Property="Foreground" Value="{ThemeResource FmTextBrush}" />
+            </Style>
+            <Style x:Key="FmDisplayText" TargetType="TextBlock">
+                <Setter Property="FontFamily" Value="{StaticResource DisplayFont}" />
+                <Setter Property="FontSize" Value="42" />
+                <Setter Property="FontWeight" Value="Bold" />
+                <Setter Property="Foreground" Value="{ThemeResource FmTextBrush}" />
+            </Style>
+
+            <!-- Buttons -->
+            <Style x:Key="FmPrimaryButtonStyle" TargetType="Button">
+                <Setter Property="Background" Value="{StaticResource FmAccentBrush}" />
+                <Setter Property="Foreground" Value="{StaticResource FmAccentForegroundBrush}" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="MinHeight" Value="36" />
+                <Setter Property="Padding" Value="16,0" />
+                <Setter Property="FontSize" Value="14" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+            </Style>
+            <Style x:Key="FmSecondaryButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="MinHeight" Value="36" />
+                <Setter Property="Padding" Value="16,0" />
+                <Setter Property="FontSize" Value="14" />
+            </Style>
+            <Style x:Key="FmTextButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Foreground" Value="{ThemeResource FmMutedTextBrush}" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="Padding" Value="10,4" />
+                <Setter Property="FontSize" Value="12" />
+            </Style>
+
+            <!-- Higher-translucency frosted In-App Acrylic for video playback controls -->
             <AcrylicBrush
                 x:Key="OscAcrylicBrush"
-                TintColor="#141418"
-                TintOpacity="0.72"
-                TintLuminosityOpacity="0.65"
-                FallbackColor="#D916161C" />
-
-            <AcrylicBrush
-                x:Key="DrawerAcrylicBrush"
-                TintColor="#121216"
-                TintOpacity="0.78"
-                TintLuminosityOpacity="0.72"
-                FallbackColor="#E814141A" />
+                TintColor="#141822"
+                TintOpacity="0.22"
+                TintLuminosityOpacity="0.34"
+                FallbackColor="#9810131B" />
 
             <AcrylicBrush
                 x:Key="OsdPillBrush"
-                TintColor="#18181E"
-                TintOpacity="0.78"
-                TintLuminosityOpacity="0.75"
-                FallbackColor="#DC18181E" />
+                TintColor="#141822"
+                TintOpacity="0.28"
+                TintLuminosityOpacity="0.40"
+                FallbackColor="#A810131B" />
 
-            <SolidColorBrush x:Key="GlassBorderBrush" Color="#28FFFFFF" />
+            <!-- Ultra-translucent floating frosted glass for Playback Info (Stats for Nerds) -->
+            <AcrylicBrush
+                x:Key="StatsGlassBrush"
+                TintColor="#10141E"
+                TintOpacity="0.16"
+                TintLuminosityOpacity="0.24"
+                FallbackColor="#7810141E" />
+
+            <SolidColorBrush x:Key="GlassBorderBrush" Color="#26FFFFFF" />
+            <SolidColorBrush x:Key="GlassInnerHighlightBrush" Color="#2BFFFFFF" />
             <SolidColorBrush x:Key="SubtleTextBrush" Color="#A6FFFFFF" />
-            <SolidColorBrush x:Key="MutedIconBrush" Color="#CCFFFFFF" />
+            <SolidColorBrush x:Key="MutedIconBrush" Color="#D9FFFFFF" />
 
-            <!-- Icon-only subtle transport button style -->
+            <!-- Monochrome white sliders on video -->
+            <SolidColorBrush x:Key="SliderTrackFill" Color="#38FFFFFF" />
+            <SolidColorBrush x:Key="SliderTrackFillPointerOver" Color="#4DFFFFFF" />
+            <SolidColorBrush x:Key="SliderTrackFillPressed" Color="#4DFFFFFF" />
+            <SolidColorBrush x:Key="SliderTrackValueFill" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="SliderTrackValueFillPointerOver" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="SliderTrackValueFillPressed" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="SliderThumbBackground" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="SliderThumbBackgroundPointerOver" Color="#FFFFFFFF" />
+            <SolidColorBrush x:Key="SliderThumbBackgroundPressed" Color="#F2FFFFFF" />
+
             <Style x:Key="OscIconButtonStyle" TargetType="Button">
                 <Setter Property="Background" Value="Transparent" />
                 <Setter Property="BorderBrush" Value="Transparent" />
                 <Setter Property="BorderThickness" Value="0" />
-                <Setter Property="Foreground" Value="#E6FFFFFF" />
+                <Setter Property="Foreground" Value="#EBFFFFFF" />
                 <Setter Property="Padding" Value="8" />
-                <Setter Property="MinWidth" Value="34" />
-                <Setter Property="MinHeight" Value="34" />
+                <Setter Property="MinWidth" Value="32" />
+                <Setter Property="MinHeight" Value="32" />
                 <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="FontSize" Value="14" />
                 <Setter Property="HorizontalContentAlignment" Value="Center" />
                 <Setter Property="VerticalContentAlignment" Value="Center" />
             </Style>
 
-            <!-- Primary circular Play/Pause button -->
-            <Style x:Key="PrimaryPlayButtonStyle" TargetType="Button">
-                <Setter Property="Background" Value="#EBF5F7FA" />
-                <Setter Property="Foreground" Value="#111116" />
+            <Style x:Key="LumenHeaderPillStyle" TargetType="Button">
+                <Setter Property="Background" Value="{StaticResource OsdPillBrush}" />
+                <Setter Property="BorderBrush" Value="{StaticResource GlassBorderBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="Foreground" Value="#EBFFFFFF" />
+                <Setter Property="Padding" Value="10,5" />
+                <Setter Property="MinHeight" Value="30" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+            </Style>
+
+            <Style x:Key="LumenOptionPillStyle" TargetType="Button">
+                <Setter Property="Background" Value="#14FFFFFF" />
+                <Setter Property="BorderBrush" Value="Transparent" />
                 <Setter Property="BorderThickness" Value="0" />
-                <Setter Property="Width" Value="42" />
-                <Setter Property="Height" Value="42" />
-                <Setter Property="CornerRadius" Value="21" />
+                <Setter Property="Foreground" Value="#EBFFFFFF" />
+                <Setter Property="Padding" Value="10,6" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="FontSize" Value="14" />
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+            </Style>
+
+            <Style x:Key="PrimaryPlayButtonStyle" TargetType="Button">
+                <Setter Property="Background" Value="#FFFFFFFF" />
+                <Setter Property="Foreground" Value="#FF0A0B0D" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="Width" Value="36" />
+                <Setter Property="Height" Value="36" />
+                <Setter Property="CornerRadius" Value="18" />
                 <Setter Property="Padding" Value="0" />
                 <Setter Property="HorizontalContentAlignment" Value="Center" />
                 <Setter Property="VerticalContentAlignment" Value="Center" />

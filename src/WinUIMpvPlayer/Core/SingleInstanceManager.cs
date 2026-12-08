@@ -29,7 +29,7 @@ internal sealed class SingleInstanceManager : IDisposable
         if (_ownsMutex)
         {
             _cts = new CancellationTokenSource();
-            _ = ListenLoopAsync(_cts.Token, onRemoteFilesReceived);
+            _ = ListenLoopAsync(onRemoteFilesReceived, _cts.Token);
             return true;
         }
 
@@ -55,7 +55,7 @@ internal sealed class SingleInstanceManager : IDisposable
         }
     }
 
-    private static async Task ListenLoopAsync(CancellationToken ct, Action<string[]> onRemoteFilesReceived)
+    private static async Task ListenLoopAsync(Action<string[]> onRemoteFilesReceived, CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {

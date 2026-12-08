@@ -18,11 +18,13 @@
 
   <!-- Compile core non-UI source files directly so tests run fast without WinUI XAML activation -->
   <ItemGroup>
+    <Compile Include="..\..\src\WinUIMpvPlayer\Core\AmbientGlowEngine.cs" Link="Core\AmbientGlowEngine.cs" />
     <Compile Include="..\..\src\WinUIMpvPlayer\Core\AppLogger.cs" Link="Core\AppLogger.cs" />
     <Compile Include="..\..\src\WinUIMpvPlayer\Core\AppSettings.cs" Link="Core\AppSettings.cs" />
     <Compile Include="..\..\src\WinUIMpvPlayer\Core\CrashDiagnostics.cs" Link="Core\CrashDiagnostics.cs" />
     <Compile Include="..\..\src\WinUIMpvPlayer\Core\DiagnosticRingBuffer.cs" Link="Core\DiagnosticRingBuffer.cs" />
     <Compile Include="..\..\src\WinUIMpvPlayer\Core\FolderPlaylistScanner.cs" Link="Core\FolderPlaylistScanner.cs" />
+    <Compile Include="..\..\src\WinUIMpvPlayer\Core\LumenMediaSpecs.cs" Link="Core\LumenMediaSpecs.cs" />
     <Compile Include="..\..\src\WinUIMpvPlayer\Core\MpvNative.cs" Link="Core\MpvNative.cs" />
     <Compile Include="..\..\src\WinUIMpvPlayer\Core\MpvPlayerEngine.cs" Link="Core\MpvPlayerEngine.cs" />
     <Compile Include="..\..\src\WinUIMpvPlayer\Core\NetworkLibraryService.cs" Link="Core\NetworkLibraryService.cs" />
@@ -31,6 +33,7 @@
     <Compile Include="..\..\src\WinUIMpvPlayer\Core\PlaybackStatsSnapshot.cs" Link="Core\PlaybackStatsSnapshot.cs" />
     <Compile Include="..\..\src\WinUIMpvPlayer\Core\SeekbarThumbnailService.cs" Link="Core\SeekbarThumbnailService.cs" />
     <Compile Include="..\..\src\WinUIMpvPlayer\Core\ShaderManager.cs" Link="Core\ShaderManager.cs" />
+    <Compile Include="..\..\src\WinUIMpvPlayer\Core\StoreSandboxAccess.cs" Link="Core\StoreSandboxAccess.cs" />
     <Compile Include="..\..\src\WinUIMpvPlayer\Core\SubtitlePluginService.cs" Link="Core\SubtitlePluginService.cs" />
     <Compile Include="..\..\src\WinUIMpvPlayer\Core\TrackItem.cs" Link="Core\TrackItem.cs" />
     <Compile Include="..\..\src\WinUIMpvPlayer\Core\UpdateCheckerService.cs" Link="Core\UpdateCheckerService.cs" />

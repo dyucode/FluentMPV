@@ -4,14 +4,15 @@
 
 ### The modern, native Windows 11 video player — inspired by IINA, powered by `libmpv`
 
+[![Release](https://img.shields.io/badge/Release-v1.1.0-FFB547?style=flat-square)](https://github.com/dyucode/FluentMPV/releases/tag/v1.1.0)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2011%20x64-0078D4?style=flat-square&logo=windows11&logoColor=white)](https://github.com/dyucode/FluentMPV)
 [![Framework](https://img.shields.io/badge/UI-WinUI%203%20%2F%20Fluent%20Design-6366F1?style=flat-square)](https://learn.microsoft.com/windows/apps/winui/winui3/)
 [![Engine](https://img.shields.io/badge/Engine-libmpv%20%2B%20Zero--Copy%20GPU-8B5CF6?style=flat-square)](https://mpv.io/)
 [![Runtime](https://img.shields.io/badge/.NET-8.0-512BD4?style=flat-square&logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
-[![License](https://img.shields.io/badge/License-GPL--3.0-10B981?style=flat-square)](LICENSE)
+[![Static Analysis](https://img.shields.io/badge/Roslyn%20Analyzers-0%20Warnings-10B981?style=flat-square)](#)
 [![Zero Ads](https://img.shields.io/badge/Ads%20%26%20Telemetry-Zero%20%E2%80%94%20Forever%20Free-22C55E?style=flat-square)](#)
 
-**100% Ad-Free · Zero Telemetry · Zero Bundled Crapware · Zero-Copy GPU Rendering · True Acrylic & Mica Glass UI · Out-of-the-Box 4K HDR**
+**100% Ad-Free · Zero Telemetry · Native Win11 Library Hero UI · Floating Frosted-Glass Stats · SMB/WebDAV/Emby Direct Play · Out-of-the-Box 4K HDR**
 
 </div>
 
@@ -20,13 +21,28 @@
 ## Preview
 
 <div align="center">
-  <img src="assets/welcome.png" alt="FluentMPV Welcome Screen" width="49%" />
-  <img src="assets/playback.png" alt="FluentMPV Floating Acrylic OSC over live video" width="49%" />
+  <img src="assets/welcome.png" alt="FluentMPV v1.1.0 Library Hero Welcome Screen" width="49%" />
+  <img src="assets/playback.png" alt="FluentMPV v1.1.0 4K HDR Playback with Floating Translucent Stats for Nerds" width="49%" />
+  <br />
+  <img src="assets/network.png" alt="FluentMPV v1.1.0 Modern Two-Pane Network Media Library (SMB, WebDAV, Emby, Jellyfin)" width="98.5%" />
 </div>
 
-> *Left: Native Windows 11 dark glass welcome screen. Right: Floating Acrylic On-Screen Controller (OSC) & titlebar chrome seamlessly layered over hardware-decoded video via zero-copy `WGL_NV_DX_interop2` + `SwapChainPanel` — zero Win32 airspace clipping.*
+> *Top Left: **v1.1.0 Library Hero Welcome Screen** — full-bleed cinema backdrop refracting through an ultra-translucent frosted-glass shelf for Recent Playback & Sources. Top Right: **4K HDR BluRay REMUX** playback with floating translucent **Stats for Nerds (`I`)** & Acrylic bottom capsule. Bottom: **Redesigned Network Media Library (`Ctrl+L`)** with SMB auto-share discovery, breadcrumbs, search/sort, poster grid & auto-queue.*
 
-> **Pure & Respectful Software Guarantee**: **FluentMPV** contains **zero ads**, **zero pop-ups**, **zero telemetry/tracking**, and **zero bundled software** — completely free and open source under GPL-3.0, forever.
+---
+
+## ✨ What's New in v1.1.0 (Release Spotlight)
+
+- **🎬 Full-Bleed Cinema Hero Welcome Screen**: Continue watching from a full-window cinema backdrop with a floating ultra-translucent frosted-glass shelf for Recent Playback cards, progress indicators, and one-click Media Sources — transitioning into video with a smooth `260ms` GPU-accelerated Cinema Dimming fade.
+- **📊 Floating Translucent Stats for Nerds (`I`)**: Redesigned YouTube-density telemetry overlay in ultra-translucent frosted glass with bold headers, live bitrate / read-activity / buffer health graphs, drag-to-reposition, and instant `×` / `I` / `Esc` dismissal.
+- **🌐 Modern Network Media Library (`Ctrl+L`)**: Complete Infuse-inspired two-pane redesign:
+  - **Zero-Typing SMB / LAN**: Enter a hostname or IP (e.g. `danielyu`) to auto-discover shares via Win32 `NetShareEnum`, or pick a shared folder directly with the native Windows Folder Picker — with automatic `WNetAddConnection2` credential mounting.
+  - **Emby / Jellyfin Login + Poster Wall**: Sign in directly with Username + Password (or API Key), view real server posters in Grid view, and stream losslessly (`static=true`, zero transcoding).
+  - **Clickable Breadcrumbs, Instant Search, Sort & Auto-Queue**: Navigate deep NAS folders effortlessly, pin favorite folders to Home, and automatically queue sibling episodes when starting playback.
+- **🎨 Win11 Native Typography, Custom Accent & Standalone About**: Pure `Segoe UI Variable Display/Text` + `Microsoft YaHei UI` integer type ramp (`12/14/20/28/42`), custom accent color presets + Hex picker, seamless 1-click PiP return button, and a dedicated About dialog inside Settings.
+- **🔒 Windows DPAPI Credential Encryption & 0-Warning Codebase**: All saved NAS / WebDAV / Emby passwords and tokens in `servers.json` are encrypted at rest via Windows DPAPI (`CryptProtectData`), with `.editorconfig` + Roslyn `latest-recommended` static analysis enforced at **0 warnings** and **33/33** regression tests passing.
+
+> **Pure & Respectful Software Guarantee**: **FluentMPV** contains **zero ads**, **zero pop-ups**, **zero telemetry/tracking**, and **zero bundled software** — completely free and open source, forever.
 
 ---
 

@@ -1,9 +1,13 @@
 using Microsoft.UI.Xaml;
+using Microsoft.Windows.AppLifecycle;
+using Windows.ApplicationModel.Activation;
+using Windows.Storage;
 using WinUIMpvPlayer.Core;
 using WinUIMpvPlayer.UI;
 
 namespace WinUIMpvPlayer;
 
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "WinUI Application lifecycle disposes _singleInstance in MainWindow.Closed.")]
 public partial class App : Application
 {
     private MainWindow? _mainWindow;
@@ -18,7 +22,6 @@ public partial class App : Application
         {
             AppLogger.Error("Unhandled UI exception", e.Exception);
             CrashDiagnostics.WriteManagedCrashReport("WinUI.UnhandledException", e.Exception);
-            // Keep player alive on recoverable WinUI layout/flyout hiccups
             e.Handled = true;
         };
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
@@ -34,12 +37,35 @@ public partial class App : Application
         };
     }
 
-    protected override void OnLaunched(LaunchActivatedEventArgs args)
+    protected override void OnLaunched(Microsoft.UI.Xaml.LaunchActivatedEventArgs args)
     {
         var rawArgs = Environment.GetCommandLineArgs()
             .Skip(1)
             .Where(a => !string.IsNullOrWhiteSpace(a))
-            .ToArray();
+            .ToList();
+
+        // §6.2 Handle packaged MSIX FileTypeAssociation activation (Explorer double-click / Open With)
+        try
+        {
+            var activated = AppInstance.GetCurrent().GetActivatedEventArgs();
+            if (activated.Kind == ExtendedActivationKind.File &&
+                activated.Data is IFileActivatedEventArgs fileArgs)
+            {
+                foreach (var item in fileArgs.Files.OfType<StorageFile>())
+                {
+                    StoreSandboxAccess.RememberStorageItem(item);
+                    if (!string.IsNullOrWhiteSpace(item.Path) &&
+                        !rawArgs.Contains(item.Path, StringComparer.OrdinalIgnoreCase))
+                    {
+                        rawArgs.Add(item.Path);
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Unpackaged launch may not have packaged activation context; CLI rawArgs are used directly
+        }
 
         if (rawArgs.Any(a => string.Equals(a, "--debug", StringComparison.OrdinalIgnoreCase)))
         {
@@ -48,9 +74,9 @@ public partial class App : Application
         }
 
         string? stressTestDir = null;
-        for (int i = 0; i < rawArgs.Length; i++)
+        for (int i = 0; i < rawArgs.Count; i++)
         {
-            if (string.Equals(rawArgs[i], "--stress-test", StringComparison.OrdinalIgnoreCase) && i + 1 < rawArgs.Length)
+            if (string.Equals(rawArgs[i], "--stress-test", StringComparison.OrdinalIgnoreCase) && i + 1 < rawArgs.Count)
             {
                 stressTestDir = rawArgs[i + 1];
                 break;
@@ -65,11 +91,12 @@ public partial class App : Application
             return;
         }
 
+        var forwardArgs = rawArgs.ToArray();
         var allowSingleInstance = AppSettingsStore.ReadSingleInstancePreference();
         if (allowSingleInstance)
         {
             _singleInstance = new SingleInstanceManager();
-            var isPrimary = _singleInstance.TryInitializeAsPrimary(rawArgs, remoteArgs =>
+            var isPrimary = _singleInstance.TryInitializeAsPrimary(forwardArgs, remoteArgs =>
             {
                 _mainWindow?.DispatcherQueue.TryEnqueue(() =>
                 {
