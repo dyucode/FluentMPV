@@ -38,6 +38,7 @@ public sealed partial class MainWindow
             StopWelcomeThumbnails();
         }
         UpdateTitleBarThemeColors();
+        ApplyOverlayThemeHarmony();
     }
 
     private void RefreshRecentHistory()
@@ -102,6 +103,10 @@ public sealed partial class MainWindow
         string title = string.IsNullOrWhiteSpace(entry.DisplayName)
             ? Path.GetFileNameWithoutExtension(entry.Path)
             : Path.GetFileNameWithoutExtension(entry.DisplayName);
+        if (!string.IsNullOrWhiteSpace(title) && !title.Contains(' ') && title.Count(c => c == '.') >= 2)
+        {
+            title = title.Replace('.', ' ');
+        }
         string ext = Path.GetExtension(entry.Path).TrimStart('.').ToUpperInvariant();
         double pct = entry.DurationSeconds > 1 ? Math.Clamp(entry.PositionSeconds / entry.DurationSeconds, 0, 1) : 0;
 
@@ -189,7 +194,7 @@ public sealed partial class MainWindow
         {
             Glyph = glyph,
             FontSize = 16,
-            Foreground = (Brush)Application.Current.Resources["FmMutedTextBrush"],
+            Opacity = 0.72,
             VerticalAlignment = VerticalAlignment.Center
         };
         Grid.SetColumn(icon, 0);
@@ -243,9 +248,9 @@ public sealed partial class MainWindow
     {
         double dur = entry.DurationSeconds;
         double pos = entry.PositionSeconds;
-        if (dur <= 1) return 10;
-        if (pos < 3 || pos > dur * 0.97) return Math.Max(1, dur * 0.25);
-        return pos;
+        if (dur <= 1) return 1.5;
+        if (pos < 2 || pos > dur * 0.94) return Math.Max(0.5, dur * 0.25);
+        return Math.Clamp(pos, 0.5, Math.Max(0.5, dur - 1.0));
     }
 
     private Button BuildRecentCard(WatchHistoryEntry entry, out Border thumb)

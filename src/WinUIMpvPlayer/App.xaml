@@ -12,33 +12,45 @@
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Dark">
                     <SolidColorBrush x:Key="FmWindowBrush" Color="#FF0A0B0D" />
-                    <SolidColorBrush x:Key="FmTextBrush" Color="#EBFFFFFF" />
-                    <SolidColorBrush x:Key="FmMutedTextBrush" Color="#99FFFFFF" />
-                    <SolidColorBrush x:Key="FmFaintTextBrush" Color="#66FFFFFF" />
-                    <SolidColorBrush x:Key="FmSurfaceBrush" Color="#10FFFFFF" />
-                    <SolidColorBrush x:Key="FmSurface2Brush" Color="#1CFFFFFF" />
-                    <SolidColorBrush x:Key="FmLineBrush" Color="#18FFFFFF" />
+                    <SolidColorBrush x:Key="FmTextBrush" Color="#F0FFFFFF" />
+                    <SolidColorBrush x:Key="FmMutedTextBrush" Color="#A8FFFFFF" />
+                    <SolidColorBrush x:Key="FmFaintTextBrush" Color="#70FFFFFF" />
+                    <SolidColorBrush x:Key="FmSurfaceBrush" Color="#16FFFFFF" />
+                    <SolidColorBrush x:Key="FmSurface2Brush" Color="#24FFFFFF" />
+                    <SolidColorBrush x:Key="FmLineBrush" Color="#24FFFFFF" />
                     <AcrylicBrush
                         x:Key="DrawerAcrylicBrush"
-                        TintColor="#0E1016"
-                        TintOpacity="0.46"
-                        TintLuminosityOpacity="0.58"
-                        FallbackColor="#D60E1016" />
+                        TintColor="#141822"
+                        TintOpacity="0.38"
+                        TintLuminosityOpacity="0.50"
+                        FallbackColor="#CC141822" />
+                    <AcrylicBrush
+                        x:Key="WelcomeShelfAcrylicBrush"
+                        TintColor="#10131B"
+                        TintOpacity="0.32"
+                        TintLuminosityOpacity="0.46"
+                        FallbackColor="#B810131B" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Light">
-                    <SolidColorBrush x:Key="FmWindowBrush" Color="#FFF4F5F8" />
-                    <SolidColorBrush x:Key="FmTextBrush" Color="#E614161A" />
-                    <SolidColorBrush x:Key="FmMutedTextBrush" Color="#9914161A" />
-                    <SolidColorBrush x:Key="FmFaintTextBrush" Color="#6614161A" />
-                    <SolidColorBrush x:Key="FmSurfaceBrush" Color="#0F000000" />
-                    <SolidColorBrush x:Key="FmSurface2Brush" Color="#1A000000" />
-                    <SolidColorBrush x:Key="FmLineBrush" Color="#1A000000" />
+                    <SolidColorBrush x:Key="FmWindowBrush" Color="#FFF4F6FA" />
+                    <SolidColorBrush x:Key="FmTextBrush" Color="#EB14161A" />
+                    <SolidColorBrush x:Key="FmMutedTextBrush" Color="#A614161A" />
+                    <SolidColorBrush x:Key="FmFaintTextBrush" Color="#7014161A" />
+                    <SolidColorBrush x:Key="FmSurfaceBrush" Color="#12000000" />
+                    <SolidColorBrush x:Key="FmSurface2Brush" Color="#1F000000" />
+                    <SolidColorBrush x:Key="FmLineBrush" Color="#22000000" />
                     <AcrylicBrush
                         x:Key="DrawerAcrylicBrush"
-                        TintColor="#F6F7FA"
-                        TintOpacity="0.72"
-                        TintLuminosityOpacity="0.82"
-                        FallbackColor="#ECF6F7FA" />
+                        TintColor="#FFFFFF"
+                        TintOpacity="0.62"
+                        TintLuminosityOpacity="0.76"
+                        FallbackColor="#E8FFFFFF" />
+                    <AcrylicBrush
+                        x:Key="WelcomeShelfAcrylicBrush"
+                        TintColor="#F8F9FC"
+                        TintOpacity="0.48"
+                        TintLuminosityOpacity="0.62"
+                        FallbackColor="#CCF8F9FC" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
 
@@ -129,25 +141,25 @@
             <!-- Higher-translucency frosted In-App Acrylic for video playback controls -->
             <AcrylicBrush
                 x:Key="OscAcrylicBrush"
-                TintColor="#141720"
-                TintOpacity="0.28"
-                TintLuminosityOpacity="0.42"
-                FallbackColor="#A8101218" />
+                TintColor="#141822"
+                TintOpacity="0.22"
+                TintLuminosityOpacity="0.34"
+                FallbackColor="#9810131B" />
 
             <AcrylicBrush
                 x:Key="OsdPillBrush"
-                TintColor="#141720"
-                TintOpacity="0.34"
-                TintLuminosityOpacity="0.48"
-                FallbackColor="#B4101218" />
+                TintColor="#141822"
+                TintOpacity="0.28"
+                TintLuminosityOpacity="0.40"
+                FallbackColor="#A810131B" />
 
-            <!-- Semi-transparent frosted glass for Playback Info (Stats for Nerds) -->
+            <!-- Ultra-translucent floating frosted glass for Playback Info (Stats for Nerds) -->
             <AcrylicBrush
                 x:Key="StatsGlassBrush"
-                TintColor="#10131B"
-                TintOpacity="0.36"
-                TintLuminosityOpacity="0.46"
-                FallbackColor="#A410131B" />
+                TintColor="#10141E"
+                TintOpacity="0.16"
+                TintLuminosityOpacity="0.24"
+                FallbackColor="#7810141E" />
 
             <SolidColorBrush x:Key="GlassBorderBrush" Color="#26FFFFFF" />
             <SolidColorBrush x:Key="GlassInnerHighlightBrush" Color="#2BFFFFFF" />

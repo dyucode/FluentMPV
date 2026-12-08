@@ -213,7 +213,7 @@ public sealed partial class MainWindow : Window
         RootGrid.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler(RootGrid_PointerMoved), true);
 
         _welcomeThumbTimer = DispatcherQueue.CreateTimer();
-        _welcomeThumbTimer.Interval = TimeSpan.FromSeconds(3);
+        _welcomeThumbTimer.Interval = TimeSpan.FromSeconds(6);
         _welcomeThumbTimer.IsRepeating = false;
         _welcomeThumbTimer.Tick += (_, _) => RequestNextWelcomeThumbnail();
 
@@ -2062,6 +2062,10 @@ public sealed partial class MainWindow : Window
                 {
                     CloseSideDrawer();
                 }
+                else if (_isStatsForNerdsVisible)
+                {
+                    ToggleStatsForNerds(forceVisible: false);
+                }
                 else if (_isForcedHidden)
                 {
                     ToggleForcedHiddenMode();
@@ -3545,31 +3549,30 @@ public sealed partial class MainWindow : Window
         }
 
         UpdateTitleBarThemeColors();
+        ApplyOverlayThemeHarmony();
+    }
+
+    private void ApplyOverlayThemeHarmony()
+    {
+        // Over a playing video, modal overlays always use Dark frosted Acrylic so they
+        // blend seamlessly with the cinema frame even when ThemeMode is Light (Day).
+        // On the Welcome screen, they follow the user's chosen ThemeMode (Day / Night / System).
+        var target = (_engine.HasMedia && WelcomeOverlay.Visibility != Visibility.Visible)
+            ? ElementTheme.Dark
+            : RootGrid.RequestedTheme;
+
+        SettingsOverlay.RequestedTheme = target;
+        AboutOverlay.RequestedTheme = target;
+        LicensesOverlay.RequestedTheme = target;
+        NetworkLibraryOverlay.RequestedTheme = target;
     }
 
     private void UpdateTitleBarThemeColors()
     {
-        bool isLightSurface = WelcomeOverlay.Visibility == Visibility.Visible &&
-                              RootGrid.ActualTheme == ElementTheme.Light;
-
-        var bottomColor = isLightSurface
-            ? Windows.UI.Color.FromArgb(255, 244, 245, 248)
-            : Windows.UI.Color.FromArgb(255, 10, 11, 13);
-        HeroBottomFade.Background = new LinearGradientBrush
-        {
-            StartPoint = new Windows.Foundation.Point(0, 0),
-            EndPoint = new Windows.Foundation.Point(0, 1),
-            GradientStops =
-            {
-                new GradientStop { Color = Windows.UI.Color.FromArgb(0, bottomColor.R, bottomColor.G, bottomColor.B), Offset = 0.45 },
-                new GradientStop { Color = bottomColor, Offset = 1.0 }
-            }
-        };
-
         if (_appWindow != null && AppWindowTitleBar.IsCustomizationSupported())
         {
             var tb = _appWindow.TitleBar;
-            // Hero banner top is always dark cinema backdrop, so keep crisp light caption buttons on hero/video
+            // Hero banner top and video playback are always dark cinema surfaces
             tb.ButtonForegroundColor = Windows.UI.Color.FromArgb(236, 255, 255, 255);
             tb.ButtonHoverBackgroundColor = Windows.UI.Color.FromArgb(36, 255, 255, 255);
         }
@@ -3654,6 +3657,7 @@ public sealed partial class MainWindow : Window
     private void OpenAboutButton_Click(object sender, RoutedEventArgs e)
     {
         CloseActivePopover();
+        ApplyOverlayThemeHarmony();
         SettingsOverlay.Visibility = Visibility.Collapsed;
         AboutOverlay.Visibility = Visibility.Visible;
         ShowChrome(keepVisible: true);
@@ -3684,6 +3688,7 @@ public sealed partial class MainWindow : Window
         }
         else
         {
+            ApplyOverlayThemeHarmony();
             SyncUiFromSettings();
             SettingsOverlay.Visibility = Visibility.Visible;
             ShowChrome(keepVisible: true);
@@ -3700,6 +3705,7 @@ public sealed partial class MainWindow : Window
     private void OpenLicensesButton_Click(object sender, RoutedEventArgs e)
     {
         CloseActivePopover();
+        ApplyOverlayThemeHarmony();
         LgplNoticeTextBlock.Text = StoreSandboxAccess.GetLgplOpenSourceNoticeText();
         LicensesOverlay.Visibility = Visibility.Visible;
         ShowChrome(keepVisible: true);
@@ -3842,6 +3848,7 @@ public sealed partial class MainWindow : Window
         }
 
         CloseActivePopover();
+        ApplyOverlayThemeHarmony();
         RefreshServerListUi();
         NetworkLibraryOverlay.Visibility = Visibility.Visible;
         ShowChrome(keepVisible: true);
