@@ -20,11 +20,14 @@ public sealed unsafe class SeekbarThumbnailService : IDisposable
 {
     public const int ThumbWidth = 240;
     public const int ThumbHeight = 135;
+    public const int HeroWidth = 1600;
+    public const int HeroHeight = 900;
     private const int MaxCacheEntries = 40;
+    private const int MaxHeroCacheEntries = 3;
     private const int BucketStepSeconds = 2;
 
     private readonly object _sync = new();
-    private readonly Dictionary<(string Path, int Bucket), LinkedListNode<ThumbnailFrame>> _cacheMap = new();
+    private readonly Dictionary<(string Path, int Bucket, bool Hero), LinkedListNode<ThumbnailFrame>> _cacheMap = new();
     private readonly LinkedList<ThumbnailFrame> _lruList = new();
 
     private Thread? _workerThread;
@@ -34,6 +37,7 @@ public sealed unsafe class SeekbarThumbnailService : IDisposable
 
     private string? _pendingPath;
     private int _pendingBucket = -1;
+    private bool _pendingHero;
     private int _requestGeneration;
     private volatile bool _isDisposed;
 
@@ -76,7 +80,10 @@ public sealed unsafe class SeekbarThumbnailService : IDisposable
     /// Requests a hover thumbnail for the given media path & timestamp.
     /// Returns an immediately cached frame if already decoded, otherwise queues async background decode.
     /// </summary>
-    public ThumbnailFrame? RequestThumbnail(string? mediaPath, double seconds)
+    public ThumbnailFrame? RequestThumbnail(string? mediaPath, double seconds) =>
+        RequestThumbnail(mediaPath, seconds, false);
+
+    public ThumbnailFrame? RequestThumbnail(string? mediaPath, double seconds, bool hero)
     {
         if (_isDisposed || !CanGenerateForPath(mediaPath))
         {
@@ -84,7 +91,7 @@ public sealed unsafe class SeekbarThumbnailService : IDisposable
         }
 
         int bucket = QuantizeSeconds(seconds);
-        var key = (mediaPath!, bucket);
+        var key = (mediaPath!, bucket, hero);
 
         lock (_sync)
         {
@@ -97,6 +104,7 @@ public sealed unsafe class SeekbarThumbnailService : IDisposable
 
             _pendingPath = mediaPath;
             _pendingBucket = bucket;
+            _pendingHero = hero;
             _requestGeneration++;
             EnsureWorkerStartedUnlocked();
             Monitor.Pulse(_sync);
@@ -132,6 +140,7 @@ public sealed unsafe class SeekbarThumbnailService : IDisposable
                 string? path;
                 int bucket;
                 int gen;
+                bool hero;
 
                 lock (_sync)
                 {
@@ -144,6 +153,7 @@ public sealed unsafe class SeekbarThumbnailService : IDisposable
                     path = _pendingPath;
                     bucket = _pendingBucket;
                     gen = _requestGeneration;
+                    hero = _pendingHero;
                     _pendingPath = null;
                     _pendingBucket = -1;
                 }
@@ -160,7 +170,7 @@ public sealed unsafe class SeekbarThumbnailService : IDisposable
                     }
                 }
 
-                var frame = DecodeFrameAt(path, bucket, gen);
+                var frame = DecodeFrameAt(path, bucket, gen, hero);
                 if (frame != null && !_isDisposed)
                 {
                     PutInCache(frame);
@@ -237,7 +247,7 @@ public sealed unsafe class SeekbarThumbnailService : IDisposable
         return true;
     }
 
-    private ThumbnailFrame? DecodeFrameAt(string mediaPath, int seconds, int generation)
+    private ThumbnailFrame? DecodeFrameAt(string mediaPath, int seconds, int generation, bool hero)
     {
         if (_mpvHandle == nint.Zero || _renderContext == nint.Zero) return null;
 
@@ -270,14 +280,16 @@ public sealed unsafe class SeekbarThumbnailService : IDisposable
             Thread.Sleep(15);
         }
 
-        var pixels = new byte[ThumbWidth * ThumbHeight * 4];
+        int width = hero ? HeroWidth : ThumbWidth;
+        int height = hero ? HeroHeight : ThumbHeight;
+        var pixels = new byte[width * height * 4];
         var fmtPtr = Marshal.StringToCoTaskMemUTF8("bgr0");
         try
         {
             var dims = stackalloc int[2];
-            dims[0] = ThumbWidth;
-            dims[1] = ThumbHeight;
-            nuint stride = (nuint)(ThumbWidth * 4);
+            dims[0] = width;
+            dims[1] = height;
+            nuint stride = (nuint)(width * 4);
 
             fixed (byte* pxPtr = pixels)
             {
@@ -306,7 +318,7 @@ public sealed unsafe class SeekbarThumbnailService : IDisposable
             pixels[i] = 0xFF;
         }
 
-        return new ThumbnailFrame(mediaPath, seconds, ThumbWidth, ThumbHeight, pixels);
+        return new ThumbnailFrame(mediaPath, seconds, width, height, pixels);
     }
 
     private bool WaitForEvent(MpvNative.MpvEventId targetEvent, int timeoutMs, int generation)
@@ -324,7 +336,13 @@ public sealed unsafe class SeekbarThumbnailService : IDisposable
             var ev = Marshal.PtrToStructure<MpvNative.MpvEvent>(evPtr);
             if (ev.EventId == targetEvent) return true;
             if (ev.EventId == MpvNative.MpvEventId.Shutdown) return false;
-            if (ev.EventId == MpvNative.MpvEventId.EndFile && targetEvent == MpvNative.MpvEventId.FileLoaded) return false;
+            if (ev.EventId == MpvNative.MpvEventId.EndFile && targetEvent == MpvNative.MpvEventId.FileLoaded)
+            {
+                if (ev.Data == nint.Zero) return false;
+                var why = Marshal.PtrToStructure<MpvNative.MpvEventEndFile>(ev.Data).Reason;
+                if (why is not (MpvNative.MpvEndFileReason.Stop or MpvNative.MpvEndFileReason.Redirect))
+                    return false;
+            }
         }
         return false;
     }
@@ -333,7 +351,7 @@ public sealed unsafe class SeekbarThumbnailService : IDisposable
     {
         lock (_sync)
         {
-            var key = (frame.MediaPath, frame.BucketSeconds);
+            var key = (frame.MediaPath, frame.BucketSeconds, frame.Width == HeroWidth);
             if (_cacheMap.TryGetValue(key, out var existing))
             {
                 _lruList.Remove(existing);
@@ -342,12 +360,26 @@ public sealed unsafe class SeekbarThumbnailService : IDisposable
             var node = _lruList.AddFirst(frame);
             _cacheMap[key] = node;
 
+            if (frame.Width == HeroWidth)
+            {
+                int heroCount = 0;
+                for (var candidate = _lruList.First; candidate != null; candidate = candidate.Next)
+                {
+                    if (candidate.Value.Width != HeroWidth || ++heroCount <= MaxHeroCacheEntries)
+                        continue;
+
+                    _cacheMap.Remove((candidate.Value.MediaPath, candidate.Value.BucketSeconds, true));
+                    _lruList.Remove(candidate);
+                    break;
+                }
+            }
+
             while (_lruList.Count > MaxCacheEntries)
             {
                 var last = _lruList.Last;
                 if (last == null) break;
                 _lruList.RemoveLast();
-                _cacheMap.Remove((last.Value.MediaPath, last.Value.BucketSeconds));
+                _cacheMap.Remove((last.Value.MediaPath, last.Value.BucketSeconds, last.Value.Width == HeroWidth));
             }
         }
     }

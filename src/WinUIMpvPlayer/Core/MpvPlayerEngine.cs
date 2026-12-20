@@ -305,6 +305,17 @@ public sealed unsafe class MpvPlayerEngine : IDisposable
         SetPaused(false);
     }
 
+    public void StopPlayback()
+    {
+        if (!IsInitialized) return;
+
+        _eofSignaledForCurrentFile = true;
+        HasMedia = false;
+        Position = 0;
+        Duration = 0;
+        MpvNative.CommandAsync(_mpvHandle, 0, "stop");
+    }
+
     public void SetPaused(bool paused)
     {
         if (!IsInitialized) return;
