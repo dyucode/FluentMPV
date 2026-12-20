@@ -178,6 +178,36 @@ public sealed partial class MainWindow
         }
     }
 
+    private void PlaybackHomeButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isWelcomeTargetVisible) return;
+
+        SaveCurrentHistory(force: true);
+        _currentMediaPath = null;
+        _pendingResumeSeconds = null;
+        _singleTapTimer.Stop();
+        _engine.StopPlayback();
+        _seekController.Reset();
+        _thumbnailService.ClearMedia();
+        _isScrubbingTimeline = false;
+        _isHoveringSeekBar = false;
+        CloseActivePopover();
+        if (_isDrawerOpen) CloseSideDrawer();
+        if (_isStatsForNerdsVisible) ToggleStatsForNerds(forceVisible: false);
+        AudioModeOverlay.Visibility = Visibility.Collapsed;
+        ChapterPill.Visibility = Visibility.Collapsed;
+        ResolutionBadge.Visibility = Visibility.Collapsed;
+        TitleText.Text = "FluentMPV";
+        ToolTipService.SetToolTip(TitleText, "FluentMPV");
+        SystemIntegration.SetKeepDisplayAwake(false);
+        SystemIntegration.UpdateSmtcMetadata(_smtc, TitleText.Text, false, false);
+
+        SetWelcomeVisible(true);
+        RefreshRecentHistory();
+        ShowChrome();
+        RootGrid.Focus(FocusState.Programmatic);
+    }
+
     private void HeroPrimaryBtn_Click(object sender, RoutedEventArgs e)
     {
         if (_heroEntry != null)
@@ -435,7 +465,7 @@ public sealed partial class MainWindow
 
             _welcomeThumbPendingPath = job.Path;
             _welcomeThumbPendingTarget = job.Target;
-            var cached = _welcomeThumbs.RequestThumbnail(job.Path, job.Seconds);
+            var cached = _welcomeThumbs.RequestThumbnail(job.Path, job.Seconds, ReferenceEquals(job.Target, HeroBackdrop));
             if (cached != null)
             {
                 ApplyWelcomeThumbnail(job.Target, cached);
@@ -456,6 +486,7 @@ public sealed partial class MainWindow
         DispatcherQueue.TryEnqueue(() =>
         {
             if (_welcomeThumbPendingTarget == null ||
+                (frame.Width == SeekbarThumbnailService.HeroWidth) != ReferenceEquals(_welcomeThumbPendingTarget, HeroBackdrop) ||
                 !string.Equals(frame.MediaPath, _welcomeThumbPendingPath, StringComparison.OrdinalIgnoreCase))
             {
                 return;

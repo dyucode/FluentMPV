@@ -211,6 +211,7 @@ public sealed partial class MainWindow : Window
 
         // Catch even handled pointer moves anywhere in the window so OSC reliably wakes up
         RootGrid.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler(RootGrid_PointerMoved), true);
+        TopUtilityPills.SizeChanged += (_, _) => UpdateWindowDragRectangles();
 
         _welcomeThumbTimer = DispatcherQueue.CreateTimer();
         _welcomeThumbTimer.Interval = TimeSpan.FromSeconds(6);
@@ -865,6 +866,7 @@ public sealed partial class MainWindow : Window
     {
         DispatcherQueue.TryEnqueue(() =>
         {
+            if (_isWelcomeTargetVisible || _currentMediaPath == null) return;
             var display = string.IsNullOrWhiteSpace(title) ? "FluentMPV" : title;
             TitleText.Text = display;
             ToolTipService.SetToolTip(TitleText, display);
@@ -887,6 +889,12 @@ public sealed partial class MainWindow : Window
 
     private void RefreshDynamicStreamBadge()
     {
+        if (_isWelcomeTargetVisible || _currentMediaPath == null)
+        {
+            ResolutionBadge.Visibility = Visibility.Collapsed;
+            return;
+        }
+
         string spec = _engine.QueryDynamicSpecBadge();
         if (!string.IsNullOrWhiteSpace(spec))
         {
@@ -953,6 +961,7 @@ public sealed partial class MainWindow : Window
     {
         DispatcherQueue.TryEnqueue(() =>
         {
+            if (_currentMediaPath == null) return;
             _subDelayTotal = 0;
             SetWelcomeVisible(false);
             UpdateAudioModeOverlay();
@@ -983,6 +992,7 @@ public sealed partial class MainWindow : Window
         if (!naturalEof) return;
         DispatcherQueue.TryEnqueue(() =>
         {
+            if (_currentMediaPath == null) return;
             if (_currentPlaylistIndex >= 0 && _currentPlaylistIndex + 1 < _playlist.Count)
             {
                 PlayPlaylistIndex(_currentPlaylistIndex + 1);

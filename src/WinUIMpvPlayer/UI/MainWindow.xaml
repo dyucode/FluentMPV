@@ -489,6 +489,18 @@
                 </Button>
 
                 <Button
+                    x:Name="PlaybackHomePillBtn"
+                    Style="{StaticResource LumenHeaderPillStyle}"
+                    AutomationProperties.Name="返回首页"
+                    Click="PlaybackHomeButton_Click"
+                    ToolTipService.ToolTip="返回首页">
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <FontIcon Glyph="&#xE80F;" FontSize="12" />
+                        <TextBlock Text="首页" FontSize="12" />
+                    </StackPanel>
+                </Button>
+
+                <Button
                     x:Name="DrawerTogglePillBtn"
                     Style="{StaticResource LumenHeaderPillStyle}"
                     AutomationProperties.Name="章节与播放队列"
